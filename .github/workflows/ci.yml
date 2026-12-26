@@ -17,5 +17,5 @@ jobs:
         with:
           node-version: '24'
       - run: node prepare.mjs --check
-      - run: node --test server.test.mjs
+      - run: node --test server.test.mjs webui-session.test.mjs
       - run: sh smoke.sh

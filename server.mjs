@@ -184,7 +184,7 @@ async function claudeStream(source, res, base, includeUsage) {
   res.end('data: [DONE]\n\n');
 }
 
-export function createModelsService({ stackHubOrigin, ollama = false, allowOllamaPull = false, fetcher = fetch }) {
+export function createModelsService({ stackHubOrigin, ollama = false, allowOllamaPull = false, fetcher = fetch, browserGrant }) {
   const origin = stackHubOrigin ? new URL(stackHubOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== stackHubOrigin)) {
     throw new Error('Configure an exact HTTPS StackHub origin.');
@@ -273,7 +273,9 @@ export function createModelsService({ stackHubOrigin, ollama = false, allowOllam
       if (!list && !(req.method === 'POST' && (responses || path === '/v1/chat/completions'))) {
         throw new ApiError(404, 'Unknown endpoint.');
       }
-      const authorization = req.headers.authorization;
+      // An SSO-mounted endpoint reads the verified browser session instead
+      // of accepting a shared API key from the app's connection settings.
+      const authorization = browserGrant ? browserGrant(req) : req.headers.authorization;
       if (list) {
         // Stock local clients may send no token or a placeholder API key. Only
         // a StackHub model grant can add the caller's cloud catalog.
