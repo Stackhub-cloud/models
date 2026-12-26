@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "type": "service",
+  "name": "models",
+  "path": "/webui/models",
+  "rank": 2,
+  "hash": "fa04fd85c4ce2d09a6e19da4f07ef16f",
+  "image": {
+    "name": "node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f"
+  },
+  "mode": "relative",
+  "health": {
+    "disabled": true
+  },
+  "link": "models/models",
+  "endpoints": [
+    {
+      "port": 8789,
+      "virtual": 18193,
+      "protocol": "tcp"
+    }
+  ]
+}
