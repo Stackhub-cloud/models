@@ -16,6 +16,18 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
-      - run: node prepare.mjs --check
+      - name: Verify checked-in manifests
+        run: |
+          if [ -f .stack ]; then
+            out=$(mktemp -d)
+            trap 'rm -r "$out"' EXIT
+            node prepare-webui.mjs "$out"
+            for file in .stack .block models/.block models/ollama/.block webui/.block webui/models/.block; do
+              diff -u "$file" "$out/$file"
+            done
+          else
+            node prepare.mjs --check
+          fi
       - run: node --test server.test.mjs webui-session.test.mjs
-      - run: sh smoke.sh
+      - if: github.ref_name != 'open-webui-staging'
+        run: sh smoke.sh

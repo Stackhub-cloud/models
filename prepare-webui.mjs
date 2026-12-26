@@ -8,7 +8,9 @@ if (!output) throw new Error('Usage: node prepare-webui.mjs OUTPUT');
 const host = 'models-webui.microstacks.local';
 const publicOrigin = 'https://' + host;
 const issuer = 'https://stackhub-oauth.onrender.com';
-const template = JSON.parse(await readFile(new URL('./.block', import.meta.url), 'utf8'));
+const root = JSON.parse(await readFile(new URL('./.block', import.meta.url), 'utf8'));
+const template = root.type === 'service' ? root :
+  JSON.parse(await readFile(new URL('./models/.block', import.meta.url), 'utf8'));
 const webui = 'ghcr.io/open-webui/open-webui@sha256:3b7c536d0441ffe9fe38f214f371d294e62e67d1d3dd8fe85bfda2a6379cfbe4';
 const ollama = 'ollama/ollama@sha256:4dea9fb511947e24a84237bb636b0203abcb2ff0d3fbc7b4ff865deb91362131';
 const hash = image => createHash('md5').update('/' + image).digest('hex');
