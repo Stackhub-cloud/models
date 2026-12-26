@@ -10,6 +10,7 @@ const providers = {
   gemini: 'https://generativelanguage.googleapis.com/v1beta/openai',
   anthropic: 'https://api.anthropic.com/v1',
 };
+const cloudProvider = (provider, gateway) => Object.hasOwn(providers, provider) || (gateway && provider === 'chatgpt');
 const modelId = /^[a-zA-Z0-9_.:-]{1,200}$/;
 const ollamaId = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)*(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]*)?$/;
 const pullId = /^(?:[a-zA-Z0-9_][a-zA-Z0-9_-]*\/)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]*)?$/;
@@ -285,14 +286,14 @@ export function createModelsService({ stackHubOrigin, stackHubGateway = false, o
         // Stock local clients may send no token or a placeholder API key. Only
         // a StackHub model grant can add the caller's cloud catalog.
         const wantsCloud = origin && (!ollama || authorization?.startsWith('Bearer stack_models_'));
-        const { connections } = wantsCloud ? await broker('catalog', authorization, {}, signal) : { connections: [] };
+        const { connections, hostedChatGPT } = wantsCloud ? await broker('catalog', authorization, {}, signal) : { connections: [] };
         const local = ollama ? await localCatalog(AbortSignal.any([signal, AbortSignal.timeout(2000)])).catch(() => []) : [];
         const seen = new Set();
-        const cloud = connections.flatMap(({ provider, models }) => Object.hasOwn(providers, provider) ?
+        const cloud = connections.flatMap(({ provider, models }) => cloudProvider(provider, stackHubGateway) ?
           models.filter(id => typeof id === 'string' && modelId.test(id)).map(model => ({
             id: provider + '/' + model, object: 'model', created: 0, owned_by: provider,
           })) : []);
-        const plan = chatgpt && (!browserGrant || grant.test(authorization ?? '')) ? await chatgpt.catalog(signal).catch(error => {
+        const plan = !hostedChatGPT && chatgpt && (!browserGrant || grant.test(authorization ?? '')) ? await chatgpt.catalog(signal).catch(error => {
           if (!ollama) throw error;
           return [];
         }) : [];
@@ -306,10 +307,12 @@ export function createModelsService({ stackHubOrigin, stackHubGateway = false, o
       if (chatgpt && provider === 'chatgpt') {
         if (browserGrant && !grant.test(authorization ?? '')) throw new ApiError(401, 'Sign in to this Models deployment.');
         if (responses) throw unsupported('Use /v1/chat/completions for ChatGPT plan models.');
-        return await chatgpt.complete(body, model, res, signal);
+        const cloud = stackHubGateway && grant.test(authorization ?? '') &&
+          (await broker('catalog', authorization, {}, signal)).hostedChatGPT;
+        if (!cloud) return await chatgpt.complete(body, model, res, signal);
       }
       const local = provider === 'ollama' && ollama;
-      if (local ? !isLocalModel(model) : !Object.hasOwn(providers, provider) || !modelId.test(model)) {
+      if (local ? !isLocalModel(model) : !cloudProvider(provider, stackHubGateway) || !modelId.test(model)) {
         throw unsupported('Use a provider/model ID from /v1/models.');
       }
       if (responses && provider !== 'openai') throw unsupported('Use /v1/chat/completions for models from this provider.');

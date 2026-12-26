@@ -112,11 +112,12 @@ stack deploy 'github.com/Stackhub-cloud/models?ref=open-webui-staging' models-we
 
 Open [models-webui.microstacks.local](https://models-webui.microstacks.local),
 sign in with the same StackHub account, and use the stock Open WebUI model
-picker. For ChatGPT, click **Connect ChatGPT** in StackHub's My Models,
-then enter the displayed code on OpenAI's verification page. Reload Open
-WebUI and choose a `chatgpt/` model. Codex App Server runs on this deployment,
-keeps its credentials in the private owner volume, and calls OpenAI directly.
-No API key is needed and StackHub never receives the plan credentials.
+picker. When hosted ChatGPT is enabled on StackHub, connect ChatGPT in
+My Models before deploying. The existing StackHub browser session completes
+the Open WebUI handoff automatically. Choose a `chatgpt/` model in the
+stock picker. The Models block forwards an account-scoped StackHub grant,
+not an OpenAI credential. If hosted ChatGPT is disabled on staging, the
+separate Codex local preview still owns its credentials and calls OpenAI directly.
 
 Pull `smollm2:135m` from the Ollama connection, and use an
 `anthropic/` model to test your existing connection. Ollama stays local;
