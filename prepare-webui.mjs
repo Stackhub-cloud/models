@@ -126,7 +126,8 @@ ${local ? 'await ' : ''}${serve}(process.env);`;
 await save('models/.block', {
   ...base('service', '/models', template.image.name),
   command: ['node'], args: ['--input-type=module', '-e', loader],
-  env: [bind, ...env({ MODELS_PUBLIC_ORIGIN: publicOrigin, ...(!local && { MODELS_STACKHUB_ORIGIN: issuer }), MODELS_WEBUI_BUNDLE: bundle })],
+  env: [bind, ...env({ MODELS_PUBLIC_ORIGIN: publicOrigin,
+    ...(!local && { MODELS_STACKHUB_ORIGIN: issuer, MODELS_STACKHUB_GATEWAY: '1' }), MODELS_WEBUI_BUNDLE: bundle })],
   endpoints: [port(8789, 18193), port(8788, 18191)],
   volumes: local ? [volume('models-local-chatgpt', '/models-state')] : [volume('models-webui-owner', '/owner')],
 });

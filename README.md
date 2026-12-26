@@ -102,7 +102,7 @@ Disconnect from the same local connection page.
 The `open-webui-staging` branch is a deployable Stack for the StackHub
 OAuth staging service. Check that
 [`/api/my-models/app/health`](https://stackhub-oauth.onrender.com/api/my-models/app/health)
-returns `{"ok":true}` and that your Anthropic connection is already listed
+returns `{"ok":true,"provider":"portkey"}` and that your Anthropic connection is already listed
 under **Settings → My Models** on that same StackHub instance. Then deploy
 on a Mac with local HTTPS support:
 
@@ -113,8 +113,9 @@ stack deploy 'github.com/Stackhub-cloud/models?ref=open-webui-staging' models-we
 Open [models-webui.microstacks.local](https://models-webui.microstacks.local),
 sign in with the same StackHub account, and use the stock Open WebUI model
 picker. Pull `smollm2:135m` from the Ollama connection, and use an
-`anthropic/` model to test your existing connection. This does not ask for a
-provider key or inject one into Open WebUI. This preview locks to the first
+`anthropic/` model to test your existing connection. Ollama stays local;
+cloud inference streams through StackHub's self-hosted Portkey gateway.
+The staging profile does not retrieve or expose provider keys. This preview locks to the first
 successfully authenticated StackHub account and stores the owner on a
 volume. The verified browser session is forwarded only on the private
 Models connection. A provider connection from another app or another
