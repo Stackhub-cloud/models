@@ -33,6 +33,7 @@ async function save(path, data) {
   await mkdir(join(file, '..'), { recursive: true });
   await writeFile(file, JSON.stringify(data, null, 2) + '\n');
 }
+if (local) await save('.chatgpt-local', { origin: publicOrigin });
 function caddy(config) {
   return {
     command: ['/bin/sh'],

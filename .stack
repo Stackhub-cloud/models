@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "type": "gateway",
+  "image": {
+    "name": "caddy:2"
+  },
+  "mode": "relative",
+  "health": {
+    "disabled": true
+  },
+  "command": [
+    "/bin/sh"
+  ],
+  "args": [
+    "-ec",
+    "printf \"%s\" \"\\$MODELS_CADDYFILE\" | base64 -d | exec caddy run --config /dev/stdin --adapter caddyfile"
+  ],
+  "env": [
+    {
+      "key": "com.microstacks.block.bind",
+      "value": "true"
+    },
+    {
+      "key": "MODELS_CADDYFILE",
+      "value": "ewogIGFkbWluIG9mZgogIGxvZyBkZWZhdWx0IHsKICAgIGV4Y2x1ZGUgaHR0cC5sb2cuZXJyb3IKICB9Cn0KaHR0cDovLzEyNy4wLjAuMToxNDU1NSB7CiAgYmluZCB7JEJJTkRfQUREUkVTUzowLjAuMC4wfQogIHJldmVyc2VfcHJveHkgMTI3LjAuMC4xOjgwCn0="
+    }
+  ],
+  "endpoints": [
+    {
+      "port": 14555,
+      "protocol": "tcp"
+    }
+  ]
+}
