@@ -103,8 +103,8 @@ The `open-webui-staging` branch is a deployable Stack for the StackHub
 OAuth staging service. Check that
 [`/api/my-models/app/health`](https://stackhub-oauth.onrender.com/api/my-models/app/health)
 returns `{"ok":true,"provider":"portkey"}` and that your Anthropic connection is already listed
-under **Settings → My Models** on that same StackHub instance. Then deploy
-on a Mac with local HTTPS support:
+under **Settings → My Models** on that same StackHub instance if you are
+testing Anthropic. Then deploy on a Mac with local HTTPS support:
 
 ```sh
 stack deploy 'github.com/Stackhub-cloud/models?ref=open-webui-staging' models-webui.microstacks.local
@@ -112,9 +112,15 @@ stack deploy 'github.com/Stackhub-cloud/models?ref=open-webui-staging' models-we
 
 Open [models-webui.microstacks.local](https://models-webui.microstacks.local),
 sign in with the same StackHub account, and use the stock Open WebUI model
-picker. Pull `smollm2:135m` from the Ollama connection, and use an
+picker. For ChatGPT, click **Connect ChatGPT** in StackHub's My Models,
+then enter the displayed code on OpenAI's verification page. Reload Open
+WebUI and choose a `chatgpt/` model. Codex App Server runs on this deployment,
+keeps its credentials in the private owner volume, and calls OpenAI directly.
+No API key is needed and StackHub never receives the plan credentials.
+
+Pull `smollm2:135m` from the Ollama connection, and use an
 `anthropic/` model to test your existing connection. Ollama stays local;
-cloud inference streams through StackHub's self-hosted Portkey gateway.
+API-key and hosted provider connections use StackHub's Portkey gateway.
 The staging profile does not retrieve or expose provider keys. This preview locks to the first
 successfully authenticated StackHub account and stores the owner on a
 volume. The verified browser session is forwarded only on the private
