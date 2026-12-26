@@ -292,7 +292,7 @@ export function createModelsService({ stackHubOrigin, stackHubGateway = false, o
           models.filter(id => typeof id === 'string' && modelId.test(id)).map(model => ({
             id: provider + '/' + model, object: 'model', created: 0, owned_by: provider,
           })) : []);
-        const plan = chatgpt ? await chatgpt.catalog(signal).catch(error => {
+        const plan = chatgpt && (!browserGrant || grant.test(authorization ?? '')) ? await chatgpt.catalog(signal).catch(error => {
           if (!ollama) throw error;
           return [];
         }) : [];
@@ -304,6 +304,7 @@ export function createModelsService({ stackHubOrigin, stackHubGateway = false, o
       const provider = slash > 0 ? body.model.slice(0, slash) : '';
       const model = slash > 0 ? body.model.slice(slash + 1) : '';
       if (chatgpt && provider === 'chatgpt') {
+        if (browserGrant && !grant.test(authorization ?? '')) throw new ApiError(401, 'Sign in to this Models deployment.');
         if (responses) throw unsupported('Use /v1/chat/completions for ChatGPT plan models.');
         return await chatgpt.complete(body, model, res, signal);
       }

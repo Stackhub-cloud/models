@@ -112,7 +112,7 @@ await save('.block', {
 const library = {};
 const entry = local ? 'chatgpt.mjs' : 'webui-session.mjs';
 const serve = local ? 'serveLocalModels' : 'serveWebUIModels';
-const files = ['server.mjs', entry];
+const files = ['server.mjs', entry, ...(!local ? ['codex-device.mjs'] : [])];
 for (const file of files) library[file] = await readFile(new URL(file, import.meta.url), 'utf8');
 const bundle = gzipSync(JSON.stringify(library)).toString('base64');
 const loader = `import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -127,7 +127,8 @@ await save('models/.block', {
   ...base('service', '/models', template.image.name),
   command: ['node'], args: ['--input-type=module', '-e', loader],
   env: [bind, ...env({ MODELS_PUBLIC_ORIGIN: publicOrigin,
-    ...(!local && { MODELS_STACKHUB_ORIGIN: issuer, MODELS_STACKHUB_GATEWAY: '1' }), MODELS_WEBUI_BUNDLE: bundle })],
+    ...(!local && { MODELS_STACKHUB_ORIGIN: issuer, MODELS_STACKHUB_GATEWAY: '1', MODELS_CODEX_DEVICE: '1' }),
+    MODELS_WEBUI_BUNDLE: bundle })],
   endpoints: [port(8789, 18193), port(8788, 18191)],
   volumes: local ? [volume('models-local-chatgpt', '/models-state')] : [volume('models-webui-owner', '/owner')],
 });
