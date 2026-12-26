@@ -29,5 +29,5 @@ jobs:
             node prepare.mjs --check
           fi
       - run: node --test server.test.mjs webui-session.test.mjs
-      - if: github.ref_name != 'open-webui-staging'
+      - if: hashFiles('.stack') == ''
         run: sh smoke.sh
