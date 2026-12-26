@@ -71,12 +71,38 @@ If using the StackHub Auth companion to obtain grants, add the app's exact
 HTTPS .local origin to `STACKHUB_MODEL_APP_ORIGINS` and enable its model grants.
 Ollama downloads and local inference do not depend on that companion or StackHub.
 
+### Connect ChatGPT on a Mac
+
+The `chatgpt-local` preview combines stock Open WebUI, Models, and Ollama.
+It is for one local user. Deploy on the same Mac as your browser and keep
+the ingress bound to loopback. Do not deploy this profile to `0.0.0.0`.
+
+```sh
+stack deploy 'github.com/Stackhub-cloud/models?ref=chatgpt-local' 127.0.0.1
+```
+
+Open [Connect ChatGPT](http://127.0.0.1:14555/models/connect), select
+**Continue with ChatGPT**, and approve ChatGPT plan access. Then open
+[Open WebUI](http://127.0.0.1:14555/). On first use, create its normal local
+admin account. Pick a `chatgpt/` model and start a new chat. If Open WebUI was
+already open, reload it to refresh the model list. No OpenAI API key or
+StackHub account is needed.
+
+The Models block uses the documented
+[Sign in with ChatGPT open-source preview](https://developers.openai.com/siwc/token-sharing-open-source)
+for eligible ChatGPT accounts. It stores rotating OAuth credentials in a
+private local volume and calls OpenAI's public Responses API directly.
+Open WebUI sees only a loopback OpenAI-compatible endpoint. This preview
+supports text chat and streaming; it does not expose hosted tools or
+OpenAI API billing as a fallback. Usage counts toward your ChatGPT plan.
+Disconnect from the same local connection page.
+
 ### Try in stock Open WebUI
 
 The `open-webui-staging` branch is a deployable Stack for the StackHub
 OAuth staging service. Check that
 [`/api/my-models/app/health`](https://stackhub-oauth.onrender.com/api/my-models/app/health)
-returns `{"ok":true}` and that your Anthropic connection is already listed
+returns `{"ok":true,"provider":"portkey"}` and that your Anthropic connection is already listed
 under **Settings → My Models** on that same StackHub instance. Then deploy
 on a Mac with local HTTPS support:
 
@@ -87,8 +113,9 @@ stack deploy 'github.com/Stackhub-cloud/models?ref=open-webui-staging' models-we
 Open [models-webui.microstacks.local](https://models-webui.microstacks.local),
 sign in with the same StackHub account, and use the stock Open WebUI model
 picker. Pull `smollm2:135m` from the Ollama connection, and use an
-`anthropic/` model to test your existing connection. This does not ask for a
-provider key or inject one into Open WebUI. This preview locks to the first
+`anthropic/` model to test your existing connection. Ollama stays local;
+cloud inference streams through StackHub's self-hosted Portkey gateway.
+The staging profile does not retrieve or expose provider keys. This preview locks to the first
 successfully authenticated StackHub account and stores the owner on a
 volume. The verified browser session is forwarded only on the private
 Models connection. A provider connection from another app or another

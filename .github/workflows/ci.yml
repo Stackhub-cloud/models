@@ -21,13 +21,17 @@ jobs:
           if [ -f .stack ]; then
             out=$(mktemp -d)
             trap 'rm -r "$out"' EXIT
-            node prepare-webui.mjs "$out"
+            if [ -f .chatgpt-local ]; then
+              node prepare-webui.mjs "$out" --chatgpt-local
+            else
+              node prepare-webui.mjs "$out"
+            fi
             for file in .stack .block models/.block models/ollama/.block webui/.block webui/models/.block; do
               diff -u "$file" "$out/$file"
             done
           else
             node prepare.mjs --check
           fi
-      - run: node --test server.test.mjs webui-session.test.mjs
+      - run: node --test server.test.mjs webui-session.test.mjs chatgpt.test.mjs
       - if: hashFiles('.stack') == ''
         run: sh smoke.sh

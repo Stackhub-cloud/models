@@ -140,6 +140,7 @@ export function serveWebUIModels(env) {
     ownerFile: '/owner/subject',
   });
   auth.listen(8788, bind);
-  createModelsService({ stackHubOrigin: env.MODELS_STACKHUB_ORIGIN, browserGrant, ollama: true, allowOllamaPull: true })
+  createModelsService({ stackHubOrigin: env.MODELS_STACKHUB_ORIGIN, stackHubGateway: env.MODELS_STACKHUB_GATEWAY === '1',
+    browserGrant, ollama: true, allowOllamaPull: true })
     .listen(8789, bind);
 }
