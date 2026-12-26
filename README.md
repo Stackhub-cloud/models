@@ -1,0 +1,111 @@
+# Models block
+
+The Models service exports `127.0.0.1:18193` to its parent block. Applications
+keep their existing clients and configure one local URL:
+
+| Existing client | Base URL |
+| --- | --- |
+| Ollama | `http://127.0.0.1:18193` |
+| OpenAI-compatible | `http://127.0.0.1:18193/v1` |
+
+### Local inference
+
+Generate the service and optional Ollama child under an existing stack:
+
+```sh
+node prepare.mjs --mount path/to/your-stack/models --ollama --local-only --allow-pull
+```
+
+`--allow-pull` is an explicit operator opt-in: omit it when the parent
+should be able to chat with installed models but not download new ones.
+The block forwards the native Ollama version, list, show, chat, generate,
+and running-model routes. Pulls, when enabled, preserve Ollama's progress
+stream. Push, delete, and arbitrary registry URLs are not exposed.
+Ollama cloud mode is disabled and weights persist in the `ollama-models` volume.
+
+Native clients use the model name they get from Ollama. OpenAI clients see
+the same local model as `ollama/<name>`. A local request never falls back
+to a cloud provider. The endpoint is a private capability for the parent
+block; do not publish it through your public router.
+
+### Cloud and mixed inference
+
+For cloud-only inference, mount the generated [`.block`](.block) as
+`models/.block` under any app's Block Stack:
+
+```sh
+mkdir -p path/to/your-stack/models
+cp .block path/to/your-stack/models/.block
+```
+
+Omit `--local-only` in the generator to offer cloud models alongside Ollama.
+An OpenAI client without a StackHub grant gets only the local catalog.
+Stock clients can use their usual API-key field to pass a grant, but the local
+endpoint alone does not give the app the signed-in person's cloud identity.
+
+The manifest uses a pinned official Node Alpine image.
+It does not require a separate custom image or an installation script.
+Set `MODELS_STACKHUB_ORIGIN` in the manifest to the HTTPS issuer used by
+the app's sign-in. Add the loopback endpoint to the parent's startup
+requirements if the parent needs Models immediately.
+
+For cloud inference, the caller's server must supply the signed-in user's
+StackHub **model grant** as the OpenAI API key. Never expose the grant to the
+browser or configure it as a shared stack key. The grant, not a supplied
+email, determines the account.
+
+- `GET /v1/models` returns the caller's catalog with IDs such as
+  `openai/gpt-6.2-sol`, `anthropic/claude-…`, or `gemini/gemini-…`.
+- `POST /v1/chat/completions` supports Ollama, OpenAI, Gemini, and Claude, with
+  streaming and function tools. The Claude adapter supports text; it does not
+  emulate the complete OpenAI API.
+- `POST /v1/responses` supports OpenAI models; this pass-through disables
+  saving responses at the provider.
+
+StackHub only lists models and releases the matching provider credential.
+This block calls the provider directly and never returns provider keys to the
+app. Access stops for new requests when the user disconnects or the grant is
+revoked or expires.
+
+If using the StackHub Auth companion to obtain grants, add the app's exact
+HTTPS .local origin to `STACKHUB_MODEL_APP_ORIGINS` and enable its model grants.
+Ollama downloads and local inference do not depend on that companion or StackHub.
+
+### Try in stock Open WebUI
+
+On a Docker host, run from this checkout:
+
+```sh
+sh smoke.sh --anthropic --webui
+```
+
+Enter an Anthropic API key at the hidden prompt. Open
+`http://127.0.0.1:3080` on the Docker host and create a temporary admin
+account. Both connections are configured through stock Open WebUI's
+environment settings. In Admin Settings > Connections, use the Ollama
+connection's model download action to pull `smollm2:135m`. Start a chat
+with that model, then select an `anthropic/` model in a new chat. Both
+use the same private Models service.
+
+For a remote Linux Docker host, tunnel the UI with
+`ssh -N -L 3080:127.0.0.1:3080 user@docker-host` in a second terminal.
+Press Ctrl-C in the smoke-test terminal to remove its containers and data.
+
+The live Claude call is billable. This fixture uses a disposable test
+grant instead of StackHub; Open WebUI receives that grant, not the
+Anthropic key. The key is not part of the image, manifest, or Git checkout.
+This does not verify live StackHub account linking.
+
+For a headless check, including on Mac Sandbox:
+
+```sh
+node prepare.mjs --check
+node --test server.test.mjs
+sh smoke.sh                        # Real Ollama, no API key needed
+sh smoke.sh --anthropic             # Real Ollama and live Anthropic
+```
+
+Use your existing Docker environment or set
+`DOCKER_HOST=tcp://127.0.6.7:1983` for Mac Sandbox. By default the live
+test chooses an available Haiku model. To select another model, set
+`MODELS_TEST_ANTHROPIC_MODEL` to its provider model ID.
