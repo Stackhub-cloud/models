@@ -3,10 +3,15 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-const output = process.argv[2] && resolve(process.argv[2]);
-if (!output) throw new Error('Usage: node prepare-webui.mjs OUTPUT');
+const [destination, profile] = process.argv.slice(2);
+if (!destination || (profile && profile !== '--chatgpt-local')) {
+  throw new Error('Usage: node prepare-webui.mjs OUTPUT [--chatgpt-local]');
+}
+const output = resolve(destination);
+const local = profile === '--chatgpt-local';
+const localPort = 14555;
 const host = 'models-webui.microstacks.local';
-const publicOrigin = 'https://' + host;
+const publicOrigin = local ? 'http://127.0.0.1:' + localPort : 'https://' + host;
 const issuer = 'https://stackhub-oauth.onrender.com';
 const root = JSON.parse(await readFile(new URL('./.block', import.meta.url), 'utf8'));
 const template = root.type === 'service' ? root :
@@ -37,7 +42,16 @@ function caddy(config) {
 }
 await save('.stack', {
   version: 1, type: 'gateway', image: { name: 'caddy:2' }, mode: 'relative', health: { disabled: true },
-  ...caddy(`{
+  ...caddy(local ? `{
+  admin off
+  log default {
+    exclude http.log.error
+  }
+}
+${publicOrigin} {
+  bind {$BIND_ADDRESS:0.0.0.0}
+  reverse_proxy 127.0.0.1:80
+}` : `{
   admin off
   auto_https disable_redirects
 }
@@ -50,12 +64,26 @@ https://${host} {
   tls /run/microstacks/tls/local/wildcard.crt /run/microstacks/tls/local/wildcard.key
   reverse_proxy 127.0.0.1:80
 }`),
-  endpoints: [port(80), port(443)],
-  volumes: [volume('microstacks-local-tls', '/run/microstacks/tls', true)],
+  endpoints: local ? [port(localPort)] : [port(80), port(443)],
+  ...(!local && { volumes: [volume('microstacks-local-tls', '/run/microstacks/tls', true)] }),
 });
 await save('.block', {
   ...base('component', '/', 'caddy:2', 'webui-gateway'),
-  ...caddy(`{
+  ...caddy(local ? `{
+  admin off
+  log default {
+    exclude http.log.error
+  }
+}
+:8787 {
+  @connect path /models/connect /models/disconnect /auth/callback
+  handle @connect {
+    reverse_proxy 127.0.0.1:18191
+  }
+  handle {
+    reverse_proxy 127.0.0.1:18192
+  }
+}` : `{
   admin off
 }
 :8787 {
@@ -81,43 +109,47 @@ await save('.block', {
 });
 
 const library = {};
-for (const file of ['server.mjs', 'webui-session.mjs']) library[file] = await readFile(new URL(file, import.meta.url), 'utf8');
+const entry = local ? 'chatgpt.mjs' : 'webui-session.mjs';
+const serve = local ? 'serveLocalModels' : 'serveWebUIModels';
+const files = ['server.mjs', entry];
+for (const file of files) library[file] = await readFile(new URL(file, import.meta.url), 'utf8');
 const bundle = gzipSync(JSON.stringify(library)).toString('base64');
 const loader = `import { mkdtempSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 const folder = mkdtempSync('/tmp/models-webui-');
 const files = JSON.parse(gunzipSync(Buffer.from(process.env.MODELS_WEBUI_BUNDLE, 'base64')).toString());
-for (const name of ['server.mjs', 'webui-session.mjs']) writeFileSync(folder + '/' + name, files[name], { mode: 0o600 });
-const { serveWebUIModels } = await import(pathToFileURL(folder + '/webui-session.mjs'));
-serveWebUIModels(process.env);`;
+for (const name of ${JSON.stringify(files)}) writeFileSync(folder + '/' + name, files[name], { mode: 0o600 });
+const { ${serve} } = await import(pathToFileURL(folder + '/${entry}'));
+${local ? 'await ' : ''}${serve}(process.env);`;
 await save('models/.block', {
   ...base('service', '/models', template.image.name),
   command: ['node'], args: ['--input-type=module', '-e', loader],
-  env: [bind, ...env({ MODELS_PUBLIC_ORIGIN: publicOrigin, MODELS_STACKHUB_ORIGIN: issuer, MODELS_WEBUI_BUNDLE: bundle })],
+  env: [bind, ...env({ MODELS_PUBLIC_ORIGIN: publicOrigin, ...(!local && { MODELS_STACKHUB_ORIGIN: issuer }), MODELS_WEBUI_BUNDLE: bundle })],
   endpoints: [port(8789, 18193), port(8788, 18191)],
-  volumes: [volume('models-webui-owner', '/owner')],
+  volumes: local ? [volume('models-local-chatgpt', '/models-state')] : [volume('models-webui-owner', '/owner')],
 });
 await save('models/ollama/.block', {
   ...base('service', '/models/ollama', ollama),
   command: ['/bin/ollama'], args: ['serve'],
   env: [bind, ...env({ OLLAMA_HOST: '0.0.0.0:11434', OLLAMA_NO_CLOUD: '1' })],
   endpoints: [port(11434)],
-  volumes: [volume('models-webui-ollama', '/root/.ollama')],
+  volumes: [volume(local ? 'models-local-ollama' : 'models-webui-ollama', '/root/.ollama')],
 });
 await save('webui/.block', {
   ...base('service', '/webui', webui),
   command: ['bash'], args: ['start.sh'],
   env: [bind, ...env({
-    WEBUI_URL: publicOrigin, WEBUI_AUTH: 'true', WEBUI_AUTH_COOKIE_SECURE: 'true', ENABLE_PERSISTENT_CONFIG: 'False',
-    WEBUI_AUTH_TRUSTED_EMAIL_HEADER: 'X-StackHub-WebUI-User', ENABLE_LOGIN_FORM: 'false',
+    WEBUI_URL: publicOrigin, WEBUI_AUTH: 'true', WEBUI_AUTH_COOKIE_SECURE: local ? 'false' : 'true',
+    ENABLE_PERSISTENT_CONFIG: 'False',
+    ...(!local && { WEBUI_AUTH_TRUSTED_EMAIL_HEADER: 'X-StackHub-WebUI-User', ENABLE_LOGIN_FORM: 'false' }),
     OLLAMA_BASE_URL: 'http://127.0.0.1:18193', OPENAI_API_BASE_URL: 'http://127.0.0.1:18193/v1',
     OPENAI_API_KEY: 'unused-local-endpoint',
-    OPENAI_API_CONFIGS: JSON.stringify({ '0': { auth_type: 'none', forward_cookies: true } }),
+    OPENAI_API_CONFIGS: JSON.stringify({ '0': local ? { auth_type: 'none' } : { auth_type: 'none', forward_cookies: true } }),
     OFFLINE_MODE: 'true', ENABLE_VERSION_UPDATE_CHECK: 'false',
   })],
   endpoints: [port(8080, 18192)],
-  volumes: [volume('models-webui-data', '/app/backend/data')],
+  volumes: [volume(local ? 'models-local-webui' : 'models-webui-data', '/app/backend/data')],
 });
 await save('webui/models/.block', {
   ...base('service', '/webui/models', template.image.name, 'models'),

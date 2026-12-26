@@ -20,7 +20,7 @@ const ollamaGet = new Set(['/', '/api/version', '/api/tags', '/api/ps']);
 const ollamaPost = new Set(['/api/show', '/api/chat', '/api/generate', '/api/pull']);
 const apiKey = /^[\x21-\x7e]{1,1024}$/;
 const grant = /^Bearer stack_models_[A-Za-z0-9_-]{43}$/;
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(status, message) {
     super(message);
     this.status = status;
@@ -184,12 +184,12 @@ async function claudeStream(source, res, base, includeUsage) {
   res.end('data: [DONE]\n\n');
 }
 
-export function createModelsService({ stackHubOrigin, ollama = false, allowOllamaPull = false, fetcher = fetch, browserGrant }) {
+export function createModelsService({ stackHubOrigin, ollama = false, allowOllamaPull = false, fetcher = fetch, browserGrant, chatgpt }) {
   const origin = stackHubOrigin ? new URL(stackHubOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== stackHubOrigin)) {
     throw new Error('Configure an exact HTTPS StackHub origin.');
   }
-  if (!origin && !ollama) throw new Error('Configure StackHub or enable a local backend.');
+  if (!origin && !ollama && !chatgpt) throw new Error('Configure StackHub or enable a local backend.');
   if (allowOllamaPull && !ollama) throw new Error('Enable Ollama before permitting pulls.');
   let pulling = false;
 
@@ -279,7 +279,7 @@ export function createModelsService({ stackHubOrigin, ollama = false, allowOllam
       if (list) {
         // Stock local clients may send no token or a placeholder API key. Only
         // a StackHub model grant can add the caller's cloud catalog.
-        const wantsCloud = !ollama || authorization?.startsWith('Bearer stack_models_');
+        const wantsCloud = origin && (!ollama || authorization?.startsWith('Bearer stack_models_'));
         const { connections } = wantsCloud ? await broker('catalog', authorization, {}, signal) : { connections: [] };
         const local = ollama ? await localCatalog(AbortSignal.any([signal, AbortSignal.timeout(2000)])).catch(() => []) : [];
         const seen = new Set();
@@ -287,13 +287,21 @@ export function createModelsService({ stackHubOrigin, ollama = false, allowOllam
           models.filter(id => typeof id === 'string' && modelId.test(id)).map(model => ({
             id: provider + '/' + model, object: 'model', created: 0, owned_by: provider,
           })) : []);
-        const data = [...local, ...cloud].filter(({ id }) => !seen.has(id) && seen.add(id));
+        const plan = chatgpt ? await chatgpt.catalog(signal).catch(error => {
+          if (!ollama) throw error;
+          return [];
+        }) : [];
+        const data = [...local, ...cloud, ...plan].filter(({ id }) => !seen.has(id) && seen.add(id));
         return json(res, 200, { object: 'list', data });
       }
       const body = await readBody(req);
       const slash = typeof body.model === 'string' ? body.model.indexOf('/') : -1;
       const provider = slash > 0 ? body.model.slice(0, slash) : '';
       const model = slash > 0 ? body.model.slice(slash + 1) : '';
+      if (chatgpt && provider === 'chatgpt') {
+        if (responses) throw unsupported('Use /v1/chat/completions for ChatGPT plan models.');
+        return await chatgpt.complete(body, model, res, signal);
+      }
       const local = provider === 'ollama' && ollama;
       if (local ? !isLocalModel(model) : !Object.hasOwn(providers, provider) || !modelId.test(model)) {
         throw unsupported('Use a provider/model ID from /v1/models.');
