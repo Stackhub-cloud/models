@@ -106,10 +106,18 @@ test('uses the older Sandbox alias only on edge DNS failure and preserves the re
     assert.equal(init.headers.Host, `${edgeHost}:11434`);
     assert.equal(init.headers.Authorization, undefined);
     return new Response('{}');
-  }, url, options)).status, 200);
+  }, url, options, async () => [])).status, 200);
   assert.deepEqual(calls, [edgeHost, 'com.microstacks.edge.local']);
   await assert.rejects(requestModelEndpoint(async target => {
     assert.equal(target.hostname, edgeHost);
     throw new TypeError('Refused', { cause: { code: 'ECONNREFUSED' } });
   }, url, options), /Refused/);
+  const attempts = [];
+  await requestModelEndpoint(async (target, init) => {
+    attempts.push(target.hostname);
+    if (attempts.length < 3) throw new TypeError('DNS unavailable', { cause: { code: 'ENOTFOUND' } });
+    assert.equal(init.headers.Host, `${edgeHost}:11434`);
+    return new Response('{}');
+  }, url, options, async host => host === edgeHost ? ['8.8.8.8'] : ['192.168.64.1']);
+  assert.deepEqual(attempts, [edgeHost, 'com.microstacks.edge.local', '192.168.64.1']);
 });
