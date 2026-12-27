@@ -133,7 +133,7 @@ try {
   const proxy = await readFile(new URL('./mail-model-client.mjs', import.meta.url), 'utf8');
   const client = { version: 1, type: 'service', name: 'model-client', path: '/app/model-client', rank: 2,
     image: model.image, hash: createHash('md5').update('/' + model.image.name).digest('hex'), mode: 'relative', health: { disabled: true },
-    command: ['node'], args: ['--input-type=module', '-e', 'await import("data:text/javascript;base64," + process.env.MODELS_MAIL_PROXY);'],
+    command: ['node'], args: ['--input-type=module', '-e', 'const { createMailModelClient } = await import("data:text/javascript;base64," + process.env.MODELS_MAIL_PROXY); createMailModelClient().listen(8789, process.env.BIND_ADDRESS || "127.0.0.1");'],
     endpoints: [port(8789, 18193)], env: [{ key: 'com.microstacks.block.bind', value: 'true' },
       { key: 'MODELS_MAIL_PROXY', value: Buffer.from(proxy).toString('base64') }],
     volumes: [privateVolume('mail-model-key', '/mail-model-key', true)],
