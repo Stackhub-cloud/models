@@ -52,6 +52,10 @@
       "value": "false"
     },
     {
+      "key": "DEFAULT_MODELS",
+      "value": "models/default"
+    },
+    {
       "key": "OLLAMA_BASE_URL",
       "value": "http://127.0.0.1:18193"
     },

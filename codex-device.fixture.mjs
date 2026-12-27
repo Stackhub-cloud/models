@@ -42,6 +42,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     case 'turn/start':
       assert.match(params.input[0].text, /Hello chat/);
       assert.doesNotMatch(params.input[0].text, /web_search|Optional Open WebUI tool/);
+      if (params.input[0].text.includes('structured output')) assert.deepEqual(params.outputSchema, {
+        type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'], additionalProperties: false,
+      });
       reply({ turn: { id: 'turn' } });
       write({ id: 'denied', method: 'item/tool/call', params: {} });
       break;

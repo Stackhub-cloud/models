@@ -51,4 +51,12 @@ test('ChatGPT device approval stays on the Models host and supports a normal app
   const output = await response.text();
   assert.match(output, /Hello from Codex/);
   assert.match(output, /data: \[DONE\]/);
+  const structured = await fetch(root + '/chat/completions', { method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: 'fixture=ok' },
+    body: JSON.stringify({ model: 'chatgpt/chat-test', messages: [{ role: 'user', content: 'Hello chat with structured output' }],
+      response_format: { type: 'json_schema', json_schema: { name: 'answer', schema: {
+        type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'], additionalProperties: false,
+      } } } }) });
+  assert.equal(structured.status, 200);
+  assert.match((await structured.json()).choices[0].message.content, /Hello from Codex/);
 });

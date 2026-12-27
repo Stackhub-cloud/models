@@ -301,6 +301,12 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
       throw new ApiError(400, 'This ChatGPT connection supports text chat, not attachments or tool results.');
     }
     if (!(await catalog()).some(entry => entry.id === 'chatgpt/' + model)) throw new ApiError(404, 'ChatGPT model is unavailable.');
+    const format = body.response_format;
+    const outputSchema = format?.type === 'json_schema' ? format.json_schema?.schema : undefined;
+    if (format && format.type !== 'text' && (!outputSchema || typeof outputSchema !== 'object' || Array.isArray(outputSchema) ||
+        outputSchema.type !== 'object' || JSON.stringify(outputSchema).length > 65_536)) {
+      throw new ApiError(400, 'Use text or an object JSON schema with this ChatGPT connection.');
+    }
     if (turn || attempt || localBusy) throw new ApiError(429, 'Another ChatGPT operation is running.');
     const rpc = await getRuntime();
     if (turn || attempt || localBusy) throw new ApiError(429, 'Another ChatGPT operation is running.');
@@ -341,7 +347,7 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
         content: typeof content === 'string' ? content : content.map(part => part.text).join('\n') }));
       const started = await rpc.request('turn/start', { threadId, input: [{
         type: 'text', text: 'Respond to this chat transcript:\n' + JSON.stringify(input), textElements: [],
-      }] });
+      }], ...(outputSchema && { outputSchema }) });
       turnId = started.turn.id;
       await finished;
       done = true;
