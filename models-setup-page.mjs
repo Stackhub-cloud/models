@@ -14,7 +14,7 @@ section,fieldset{min-width:0;margin:0;padding:18px 24px;border:0}h2{font-size:.9
 form{margin:0}button,a.action,summary{font:650 .85rem system-ui;display:inline-block;max-width:100%;text-align:center;text-decoration:none;
 border:1px solid var(--line);border-radius:6px;padding:.48rem .72rem;color:inherit;background:var(--button);cursor:pointer;overflow-wrap:anywhere}
 summary::-webkit-details-marker{display:none}summary::after{content:' +'}details[open] summary::after{content:' -'}details[open]{flex-basis:100%}
-details[open] summary{margin-bottom:8px}.fields{display:flex;align-items:end;flex-wrap:wrap;gap:8px}.fields label{display:grid;flex:1 1 12rem;gap:4px;font-size:.82rem}
+details[open] summary{margin-bottom:8px}details .manage{margin-top:8px}.fields{display:flex;align-items:end;flex-wrap:wrap;gap:8px}.fields label{display:grid;flex:1 1 12rem;gap:4px;font-size:.82rem}
 .fields input{width:100%;border:1px solid var(--line);border-radius:6px;padding:8px;font:inherit;color:inherit;background:var(--surface)}
 button.primary,a.primary{background:linear-gradient(#535353,var(--dark));color:#fff;border-color:#222;box-shadow:0 1px 3px #0003}
 .device{margin-top:9px}.device code{font-size:1.03rem;font-weight:700;background:var(--panel);padding:.45rem .6rem;border-radius:4px}
@@ -40,13 +40,13 @@ export function setupPage({ nonce, connect, finish, status, connections, choices
   const provider = (id, name) => {
     const current = active.get(id);
     return `<div class="provider row"><div class="identity"><b>${name}</b><span class="status${current && !current.offline ? ' ok' : ''}">${current ?
-      current.offline ? 'Unavailable' : 'Connected · ' + count(id) : 'Not connected'}</span></div>
-${current ? form('provider/' + id + '/disconnect', 'Disconnect') : ''}
-<details><summary>${current ? 'Update' : 'Connect ' + name}</summary>${apiFields(id, current?.port)}</details></div>`;
+      current.offline ? 'Unavailable' : 'Connected &middot; ' + count(id) : 'Not connected'}</span></div>
+<details><summary>${current ? 'Manage' : 'Connect ' + (id === 'edge' ? 'local models' : name)}</summary>${apiFields(id, current?.port)}
+${current ? `<div class="manage">${form('provider/' + id + '/disconnect', 'Disconnect')}</div>` : ''}</details></div>`;
   };
   const openai = active.get('openai');
   const connectionState = pending ? 'Awaiting approval' : busy ? 'Connection in progress' : status.connected ? 'ChatGPT connected' : 'Not connected';
-  const openaiState = openai ? `${status.connected ? 'ChatGPT · ' : ''}${openai.offline ? 'API unavailable' : 'API connected'}` : connectionState;
+  const openaiState = openai ? `${status.connected ? 'ChatGPT &middot; ' : ''}${openai.offline ? 'API unavailable' : 'API connected'}` : connectionState;
   const choose = preferences && choices.length ? `<div class="models">${choices.map(item => `<label class="model"><input form="model-default" type="radio" name="model" value="${escape(item.id)}"${item.id === selected ? ' checked' : ''} required><span>${escape(item.name || item.id)}</span><small>${escape(names[item.id.split('/')[0]] ?? 'Model')}</small></label>`).join('')}</div>` :
     '<p class="note">No models connected.</p>';
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -61,7 +61,7 @@ ${pending ? `<div class="device"><code id="code">${escape(status.userCode)}</cod
 <a class="action primary" href="${verification}" target="_blank" rel="noopener noreferrer">Open ChatGPT</a>${form('cancel', 'Cancel')}</div>
 <p class="note" role="status">Waiting for approval</p>` : ''}</div>
 ${preferences ? provider('anthropic', 'Anthropic') + provider('gemini', 'Google Gemini') + provider('edge', 'Local models') : ''}
-${counts('ollama') ? `<div class="provider row"><div class="identity"><b>Stack Ollama</b><span class="status ok">Connected · ${count('ollama')}</span></div></div>` : ''}</section>
+${counts('ollama') ? `<div class="provider row"><div class="identity"><b>Stack Ollama</b><span class="status ok">Connected &middot; ${count('ollama')}</span></div></div>` : ''}</section>
 ${prompt ? `<p role="status" class="note error">${escape(prompt)}</p>` : ''}
 <section aria-labelledby="default-model"><h2 id="default-model">Default model</h2>${choose}
 ${mail && choices.length ? '<p class="note">Mail AI features can send email content to the selected provider.</p>' : ''}
