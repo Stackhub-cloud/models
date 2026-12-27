@@ -115,6 +115,10 @@ browser profile as StackHub staging. Auth reuses the existing StackHub
 session if available, redirects to local ChatGPT setup, and checks Models
 over its `127.0.0.1:18191` link when the browser returns to `/login/complete`.
 Connect with a device code or choose **Open WebUI without ChatGPT**.
+After approving the connection, choose a **Default model** and continue.
+Open WebUI selects `models/default`; the Models block resolves this ID to
+your saved choice. You can change the choice from `/models/connect`
+without reconnecting ChatGPT or changing app settings.
 Stock Open WebUI calls the same Models instance on its private
 `127.0.0.1:18193/v1` link and forwards the browser's session cookie.
 
@@ -123,6 +127,19 @@ a local read-only session projection from Models' perspective. The first
 signed-in user to open setup owns the installation. Another account cannot
 claim its model access. Signing out revokes access to the stack, not the
 saved ChatGPT connection. The local 127.0.0.1 preview is not migrated or replaced.
+
+### Mail app previews
+
+DaMail and Inbox Zero's `models-onboarding` branches use the same setup
+page after StackHub sign-in. Each stack has one private Models block;
+Auth checks it over loopback, and the mail app uses `models/default` over
+its private OpenAI-compatible dependency. The default is stored per
+deployment. Existing Gmail and Microsoft connection flows are unchanged.
+
+These single-owner previews use new volumes. ChatGPT supports text and
+structured output through Models, but does not run mail-app tools through
+the gateway. The setup page warns that mail AI features can send mail
+content to the selected model. Skip setup to leave model access disabled.
 
 ### Try in stock Open WebUI
 

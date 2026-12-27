@@ -186,7 +186,8 @@ if (sso) {
 const library = {};
 const entry = sso ? 'local-sso.mjs' : local ? 'local-connect.mjs' : 'webui-session.mjs';
 const serve = sso ? 'serveLocalSSO' : local ? 'serveLocalModels' : 'serveWebUIModels';
-const files = ['server.mjs', entry, 'codex-device.mjs', ...(sso ? ['local-connect.mjs', 'local-owner.mjs'] : [])];
+const files = ['server.mjs', entry, 'codex-device.mjs', ...(local || sso ? ['model-preferences.mjs'] : []),
+  ...(sso ? ['local-connect.mjs', 'local-owner.mjs'] : [])];
 for (const file of files) library[file] = await readFile(new URL(file, import.meta.url), 'utf8');
 const bundle = gzipSync(JSON.stringify(library)).toString('base64');
 const loader = `import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -196,7 +197,7 @@ const folder = mkdtempSync('/tmp/models-webui-');
 const files = JSON.parse(gunzipSync(Buffer.from(process.env.MODELS_WEBUI_BUNDLE, 'base64')).toString());
 for (const name of ${JSON.stringify(files)}) writeFileSync(folder + '/' + name, files[name], { mode: 0o600 });
 const { ${serve} } = await import(pathToFileURL(folder + '/${entry}'));
-${local ? 'await ' : ''}${serve}(process.env);`;
+${local || sso ? 'await ' : ''}${serve}(process.env);`;
 await save('models/.block', {
   ...base('service', '/models', modelsImage),
   command: ['node'], args: ['--input-type=module', '-e', loader],
@@ -223,6 +224,7 @@ await save('webui/.block', {
     ENABLE_PERSISTENT_CONFIG: 'False',
     ...(!local && { WEBUI_AUTH_TRUSTED_EMAIL_HEADER: 'X-StackHub-WebUI-User', ENABLE_LOGIN_FORM: 'false' }),
     ...(sso && { ENABLE_OLLAMA_API: 'false' }),
+    ...((local || sso) && { DEFAULT_MODELS: 'models/default' }),
     OLLAMA_BASE_URL: 'http://127.0.0.1:18193', OPENAI_API_BASE_URL: 'http://127.0.0.1:18193/v1',
     OPENAI_API_KEY: 'unused-local-endpoint',
     OPENAI_API_CONFIGS: JSON.stringify({ '0': local ? { auth_type: 'none' } : { auth_type: 'none', forward_cookies: true } }),

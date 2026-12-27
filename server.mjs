@@ -17,6 +17,7 @@ const pullId = /^(?:[a-zA-Z0-9_][a-zA-Z0-9_-]*\/)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*(?:
 const isLocalModel = value => typeof value === 'string' && value.length <= 200 &&
   ollamaId.test(value) && !/(?:^|[-:])cloud(?:$|[-:/])/i.test(value);
 const ollamaOrigin = 'http://127.0.0.1:11434';
+const defaultModelId = 'models/default';
 const ollamaGet = new Set(['/', '/api/version', '/api/tags', '/api/ps']);
 const ollamaPost = new Set(['/api/show', '/api/chat', '/api/generate', '/api/pull']);
 const apiKey = /^[\x21-\x7e]{1,1024}$/;
@@ -186,7 +187,7 @@ async function claudeStream(source, res, base, includeUsage) {
 }
 
 export function createModelsService({ stackHubOrigin, stackHubGateway = false, ollama = false, allowOllamaPull = false,
-  fetcher = fetch, browserGrant, chatgpt, authorize }) {
+  fetcher = fetch, browserGrant, chatgpt, authorize, preferences }) {
   const origin = stackHubOrigin ? new URL(stackHubOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== stackHubOrigin)) {
     throw new Error('Configure an exact HTTPS StackHub origin.');
@@ -302,9 +303,17 @@ export function createModelsService({ stackHubOrigin, stackHubGateway = false, o
           return [];
         }) : [];
         const data = [...local, ...cloud, ...plan].filter(({ id }) => !seen.has(id) && seen.add(id));
+        const preferred = preferences && await preferences.read();
+        const selected = preferred && data.find(item => item.id === preferred);
+        if (selected) data.unshift({ ...selected, id: defaultModelId, name: 'Default: ' + (selected.name || selected.id) });
         return json(res, 200, { object: 'list', data });
       }
       const body = await readBody(req);
+      if (preferences && body.model === defaultModelId) {
+        const preferred = await preferences.read();
+        if (!preferred) throw new ApiError(409, 'Choose a default model in Models.');
+        body.model = preferred;
+      }
       const slash = typeof body.model === 'string' ? body.model.indexOf('/') : -1;
       const provider = slash > 0 ? body.model.slice(0, slash) : '';
       const model = slash > 0 ? body.model.slice(slash + 1) : '';
