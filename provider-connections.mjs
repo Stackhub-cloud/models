@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { Resolver } from 'node:dns/promises';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { isIPv4 } from 'node:net';
 import { ApiError } from './server.mjs';
 
 export const providerNames = { openai: 'OpenAI API', anthropic: 'Anthropic', gemini: 'Google Gemini', edge: 'Local models' };
@@ -33,15 +35,39 @@ function target(provider, record) {
     { 'x-api-key': record.key, 'anthropic-version': '2023-06-01' } : { Authorization: 'Bearer ' + record.key } };
 }
 
-export async function requestModelEndpoint(fetcher, url, options) {
+const dnsFailed = error => ['ENOTFOUND', 'EAI_AGAIN'].includes(error.cause?.code ?? error.code);
+const privateIPv4 = address => {
+  if (!isIPv4(address)) return false;
+  const [a, b] = address.split('.').map(Number);
+  return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254);
+};
+
+async function lookupEdge(host) {
+  return new Resolver({ timeout: 1000, tries: 1 }).resolve4(host).catch(() => []);
+}
+
+export async function requestModelEndpoint(fetcher, url, options, resolveEdge = lookupEdge) {
   const endpoint = new URL(url);
   try { return await fetcher(endpoint, options); }
   catch (error) {
-    if (endpoint.hostname !== edgeHost || !['ENOTFOUND', 'EAI_AGAIN'].includes(error.cause?.code ?? error.code)) throw error;
+    if (endpoint.hostname !== edgeHost || !dnsFailed(error)) throw error;
     // Older Sandbox releases only publish this alias. Do not retry HTTP errors or established requests.
     const host = endpoint.host;
+    const fallbackOptions = { ...options, headers: { ...options.headers, Host: host } };
+    const primary = (await resolveEdge(edgeHost)).find(privateIPv4);
+    if (primary) {
+      endpoint.hostname = primary;
+      return fetcher(endpoint, fallbackOptions);
+    }
     endpoint.hostname = legacyEdgeHost;
-    return fetcher(endpoint, { ...options, headers: { ...options.headers, Host: host } });
+    try { return await fetcher(endpoint, fallbackOptions); }
+    catch (fallback) {
+      if (!dnsFailed(fallback)) throw fallback;
+      const legacy = (await resolveEdge(legacyEdgeHost)).find(privateIPv4);
+      if (!legacy) throw error;
+      endpoint.hostname = legacy;
+      return fetcher(endpoint, fallbackOptions);
+    }
   }
 }
 
