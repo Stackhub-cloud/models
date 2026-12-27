@@ -16,6 +16,7 @@ test('connects providers locally, merges their catalog, chooses a default and ca
   const preferences = modelPreferences(join(root, 'default'));
   const calls = [];
   const key = 'fixture-secret-not-for-browser';
+  let edgeReachable = false;
   const endpoints = {
     'api.openai.com': ['openai', 'gpt-test'], 'api.anthropic.com': ['anthropic', 'claude-test'],
     'generativelanguage.googleapis.com': ['gemini', 'gemini-test'], [edgeHost]: ['edge', 'local/test'],
@@ -25,8 +26,9 @@ test('connects providers locally, merges their catalog, chooses a default and ca
     const [provider, model] = endpoints[url.hostname];
     assert.equal(options.redirect, 'error');
     if (provider === 'edge') {
-      assert.equal(url.port, '1234');
+      assert.ok(['11434', '1234'].includes(url.port));
       assert.equal(options.headers.Authorization, undefined);
+      if (!edgeReachable) return new Response(null, { status: 503 });
     } else if (provider === 'anthropic') {
       assert.equal(options.headers['x-api-key'], key);
       assert.equal(options.headers['anthropic-version'], '2023-06-01');
@@ -63,9 +65,14 @@ test('connects providers locally, merges their catalog, chooses a default and ca
   });
   const first = await visit(flow);
   cookie = first.headers.get('set-cookie').split(';')[0];
+  assert.doesNotMatch(await first.text(), /Connect local models|Local models|edge\/local\/test/);
+  edgeReachable = true;
+  const reachable = await (await visit(flow)).text();
+  assert.match(reachable, /Connect local models/);
+  assert.doesNotMatch(reachable, /edge\/local\/test/, 'the user has not connected the available server yet');
   assert.equal((await visit(flow + '/provider/openai', { key }, 'https://outside.test')).status, 403);
   assert.equal((await visit(flow + '/provider/edge', { port: 'http://bad.test' })).status, 400);
-  assert.equal(calls.length, 0);
+  assert.ok(calls.every(([id]) => id === 'edge'));
   for (const [id] of Object.values(endpoints)) {
     assert.equal((await visit(flow + '/provider/' + id, id === 'edge' ? { port: '1234' } : { key })).status, 303);
   }
@@ -87,6 +94,10 @@ test('connects providers locally, merges their catalog, chooses a default and ca
       body: JSON.stringify({ model: id === 'openai' ? 'default' : 'models/default', messages: [{ role: 'user', content: 'Hello' }] }) });
     assert.equal(result.status, 200);
   }
+  edgeReachable = false;
+  const lost = await (await visit(flow)).text();
+  assert.doesNotMatch(lost, /Connect local models|Local models|edge\/local\/test/);
+  assert.ok(!(await (await fetch(base + '/models')).json()).data.some(item => item.id.startsWith('edge/')));
   await visit(flow + '/provider/edge/disconnect', {});
   assert.equal((await visit('/_models/local-ready')).status, 303);
   assert.equal((await visit(flow + '/skip', {})).status, 303);

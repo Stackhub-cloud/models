@@ -9,6 +9,7 @@ export const providerBases = { openai: 'https://api.openai.com/v1', anthropic: '
   gemini: 'https://generativelanguage.googleapis.com/v1beta/openai' };
 export const edgeHost = 'host.edge.microstacks.local';
 const legacyEdgeHost = 'com.microstacks.edge.local';
+const defaultEdgePort = 11434;
 const ids = new Set(Object.keys(providerNames));
 const keyFormat = /^[\x21-\x7e]{1,1024}$/;
 const validPort = port => Number.isInteger(port) && port > 0 && port <= 65535;
@@ -21,7 +22,7 @@ function config(provider, values, stored = false) {
   if (!ids.has(provider)) throw new ApiError(404, 'Unknown model connection.');
   const key = typeof values?.key === 'string' ? values.key.trim() : '';
   if (provider === 'edge') {
-    const raw = String(values?.port ?? (stored ? '' : '11434'));
+    const raw = String(values?.port ?? (stored ? '' : defaultEdgePort));
     if (!/^\d{1,5}$/.test(raw) || !validPort(Number(raw))) throw new ApiError(400, 'Enter a valid local server port.');
     return { port: Number(raw) }; // Never send a cloud credential to the host endpoint.
   }
@@ -96,7 +97,7 @@ export function modelConnections(file, { fetcher = fetch } = {}) {
   }
   async function catalog(provider, record) {
     const { base, headers } = target(provider, record);
-    const signal = AbortSignal.timeout(5000);
+    const signal = AbortSignal.timeout(provider === 'edge' ? 1800 : 5000);
     const models = new Map();
     let after;
     try {
@@ -128,6 +129,19 @@ export function modelConnections(file, { fetcher = fetch } = {}) {
         `Could not load the ${providerNames[provider]} catalog.`);
     }
   }
+  async function connectionStatus(id, record) {
+    const status = { id, ...(id === 'edge' && { port: record.port }) };
+    const key = JSON.stringify(record);
+    let entry = cache.get(id);
+    if (!entry || entry.key !== key || entry.until < Date.now()) {
+      const result = catalog(id, record).then(models => ({ models }), () => ({ models: [], offline: true }));
+      entry = { key, until: Date.now() + 30_000, result };
+      cache.set(id, entry);
+      // Share concurrent probes, but don't show a stale host result on the next page load.
+      if (id === 'edge') void result.then(() => { if (cache.get(id)?.result === result) cache.delete(id); });
+    }
+    return { ...status, ...await entry.result };
+  }
   return {
     async connect(provider, fields) {
       const record = config(provider, fields);
@@ -139,18 +153,14 @@ export function modelConnections(file, { fetcher = fetch } = {}) {
       if (!ids.has(provider)) throw new ApiError(404, 'Unknown model connection.');
       await update(provider);
     },
-    async snapshot() {
+    async snapshot({ discoverEdge = false } = {}) {
       const records = await read();
-      return Promise.all(Object.entries(records).map(async ([id, record]) => {
-        const status = { id, ...(id === 'edge' && { port: record.port }) };
-        const key = JSON.stringify(record);
-        let entry = cache.get(id);
-        if (!entry || entry.key !== key || entry.until < Date.now()) {
-          entry = { key, until: Date.now() + 30_000, result: catalog(id, record).then(models => ({ models }), () => ({ models: [], offline: true })) };
-          cache.set(id, entry);
-        }
-        return { ...status, ...await entry.result };
-      }));
+      const checks = Object.entries(records).map(([id, record]) => connectionStatus(id, record));
+      if (discoverEdge && !records.edge) {
+        checks.push(connectionStatus('edge', { port: defaultEdgePort }).then(status =>
+          status.offline ? null : { ...status, models: [], availableOnly: true }));
+      }
+      return (await Promise.all(checks)).filter(status => status && (status.id !== 'edge' || !status.offline));
     },
     async endpoint(provider) {
       if (!ids.has(provider)) return;
