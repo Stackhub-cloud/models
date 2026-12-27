@@ -23,12 +23,15 @@ padding:.55rem .85rem;color:inherit;background:transparent;cursor:pointer}button
 @media(prefers-color-scheme:dark){body{background:#15171b;color:#f2f3f5}main{background:#202329;border-color:#383f49}.note{color:#b8c0cc}
 .device code{background:#303949}button,a.action{border-color:#626a76}button.primary,a.primary{border-color:#3159d0;background:#3159d0}}`;
 
-export function createLocalConnect({ origin, chatgpt }) {
+export function createLocalConnect({ origin, chatgpt, owner }) {
   const site = new URL(origin);
-  if (site.protocol !== 'http:' || site.hostname !== '127.0.0.1' || site.origin !== origin || !site.port) {
-    throw new Error('Use an exact HTTP 127.0.0.1 origin with an explicit port for local ChatGPT.');
+  if (site.origin !== origin || (owner ? site.protocol !== 'https:' :
+    site.protocol !== 'http:' || site.hostname !== '127.0.0.1' || !site.port)) {
+    throw new Error('Use an exact HTTPS SSO origin or HTTP 127.0.0.1 with a port for standalone ChatGPT.');
   }
-  let owner;
+  const finish = owner ? '/login/complete' : '/';
+  const protectedCookie = (name, value, age) => cookie(name, value, age) + (owner ? '; Secure' : '');
+  let pendingBrowser;
   return createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -36,7 +39,8 @@ export function createLocalConnect({ origin, chatgpt }) {
     res.setHeader('X-Frame-Options', 'DENY');
     const send = (status, body = '', headers = {}) => res.writeHead(status, headers).end(body);
     const redirect = (location, cookies) => send(303, '', { Location: location, ...(cookies && { 'Set-Cookie': cookies }) });
-    if (req.headers.host !== site.host || !['GET', 'POST'].includes(req.method) ||
+    const privateCheck = owner && req.method === 'GET' && ['/_models/local-ready', '/_models/local-ready?navigation=1'].includes(req.url);
+    if ((!privateCheck && req.headers.host !== site.host) || !['GET', 'POST'].includes(req.method) ||
         (req.method === 'POST' && req.headers.origin !== origin)) return send(403);
     const readCookie = name => req.headers.cookie?.split(/;\s*/).find(item => item.startsWith(name + '='))?.slice(name.length + 1);
     const rawBrowser = readCookie(browserName);
@@ -53,7 +57,7 @@ ${status.connected ? '<p>ChatGPT is connected.</p>' : pending ? '<p>Enter this c
     status.status === 'busy' ? '<p>A connection is already in progress in another tab or browser.</p>' : '<p>Use your ChatGPT account with Open WebUI.</p>'}
 ${message ? `<p role="status" class="note">${escape(message)}</p>` : ''}
 ${pending ? `<div class="device"><code id="code">${escape(status.userCode)}</code><button type="button" id="copy">Copy code</button></div>` : ''}
-<div class="actions">${status.connected ? `<a class="action primary" href="/">Open WebUI</a>${button('disconnect', 'Disconnect')}` :
+<div class="actions">${status.connected ? `<a class="action primary" href="${finish}">Open WebUI</a>${button('disconnect', 'Disconnect')}` :
     pending ? `<a class="action primary" href="${verification}" target="_blank" rel="noopener noreferrer">Open ChatGPT</a>${button('cancel', 'Cancel')}` :
     `${status.status === 'busy' ? '' : button('start', 'Continue with ChatGPT', true)}${button('skip', 'Open WebUI without ChatGPT')}`}</div>
 ${pending ? `<p class="note" role="status">Waiting for approval</p><script nonce="${nonce}">
@@ -64,7 +68,7 @@ async function check() {
     const response = await fetch('${connect}/status', { cache: 'no-store' });
     if (response.ok) {
       const state = await response.json();
-      if (state.connected) return location.replace('/');
+      if (state.connected) return location.replace('${finish}');
       if (state.status !== 'pending' && state.status !== 'starting') return location.reload();
     }
   } catch {}
@@ -80,7 +84,7 @@ setTimeout(check, 1600);
     }
 
     function view(state) {
-      if (['pending', 'starting'].includes(state.status) && (!browser || browser !== owner)) return { connected: false, status: 'busy' };
+      if (['pending', 'starting'].includes(state.status) && (!browser || browser !== pendingBrowser)) return { connected: false, status: 'busy' };
       return state;
     }
 
@@ -88,30 +92,39 @@ setTimeout(check, 1600);
       const url = new URL(req.url, origin);
       if (url.origin !== origin) return send(403);
       const path = url.pathname;
+      const navigation = path === '/_models/local-ready' && url.search === '?navigation=1';
+      if (owner) {
+        const access = await owner(req, req.method === 'GET' && path === connect);
+        if (access === 401 && (navigation || (req.method === 'GET' && path === connect))) return redirect('/login');
+        if (access === 409 && navigation) return redirect(connect + '?handoff=1');
+        if (access !== 204) return send(access);
+      }
       if (req.method === 'GET') {
         if (path === '/_models/local-ready') {
           if (readCookie(skipName) === '1' || (await chatgpt.localStatus()).connected) return send(204);
-          return redirect(connect);
+          return owner && !navigation ? send(409) : redirect(owner ? connect + '?handoff=1' : connect);
         }
         if (path === connect) {
-          if (!browser) res.setHeader('Set-Cookie', cookie(browserName, token(), 86400));
-          return page(view(await chatgpt.localStatus()));
+          const state = await chatgpt.localStatus();
+          if (owner && url.search === '?handoff=1' && (state.connected || readCookie(skipName) === '1')) return redirect(finish);
+          if (!browser) res.setHeader('Set-Cookie', protectedCookie(browserName, token(), 86400));
+          return page(view(state));
         }
         if (path === connect + '/status') {
           const { connected, status } = view(await chatgpt.localStatus());
           return send(200, JSON.stringify({ connected, status }), { 'Content-Type': 'application/json' });
         }
       } else if (path === connect + '/skip') {
-        return redirect('/', [cookie(skipName, '1', 30 * 86400)]);
+        return redirect(finish, [protectedCookie(skipName, '1', 30 * 86400)]);
       } else if (path.startsWith(connect + '/')) {
         const action = path.slice(connect.length + 1);
         if (!browser || !['start', 'cancel', 'disconnect'].includes(action)) return send(403);
         const state = await chatgpt.localStatus();
-        if (['pending', 'starting'].includes(state.status) && owner !== browser) return page(view(state), '', 409);
+        if (['pending', 'starting'].includes(state.status) && pendingBrowser !== browser) return page(view(state), '', 409);
         if (action === 'start' && (state.connected || state.status === 'pending')) return redirect(connect);
         await chatgpt.localAction(action);
-        if (action === 'start') owner = browser;
-        return redirect(connect, [cookie(skipName, '', 0)]);
+        if (action === 'start') pendingBrowser = browser;
+        return redirect(connect, [protectedCookie(skipName, '', 0)]);
       }
       return send(404);
     } catch (failure) {
@@ -121,10 +134,10 @@ setTimeout(check, 1600);
   });
 }
 
-export function serveLocalModels(env) {
+export function serveLocalModels(env, owner) {
   const chatgpt = createCodexDevice({ directory: '/models-state/codex', local: true,
     binary: '/opt/models-codex/node_modules/.bin/codex' });
   const bind = env.BIND_ADDRESS || '127.0.0.1';
-  createLocalConnect({ origin: env.MODELS_PUBLIC_ORIGIN, chatgpt }).listen(8788, bind);
-  createModelsService({ chatgpt, ollama: true, allowOllamaPull: true }).listen(8789, bind);
+  createLocalConnect({ origin: env.MODELS_PUBLIC_ORIGIN, chatgpt, owner }).listen(8788, bind);
+  createModelsService({ chatgpt, ollama: true, allowOllamaPull: true, authorize: owner }).listen(8789, bind);
 }

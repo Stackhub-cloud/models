@@ -21,7 +21,12 @@ jobs:
           if [ -f .stack ]; then
             out=$(mktemp -d)
             trap 'rm -r "$out"' EXIT
-            if [ -f .chatgpt-local ]; then
+            if [ -f .chatgpt-sso ]; then
+              node prepare-webui.mjs "$out" --chatgpt-sso
+              diff -u .chatgpt-sso "$out/.chatgpt-sso"
+              diff -u auth/.block "$out/auth/.block"
+              diff -u auth/models/.block "$out/auth/models/.block"
+            elif [ -f .chatgpt-local ]; then
               node prepare-webui.mjs "$out" --chatgpt-local
             else
               node prepare-webui.mjs "$out"
@@ -32,6 +37,6 @@ jobs:
           else
             node prepare.mjs --check
           fi
-      - run: node --test server.test.mjs webui-session.test.mjs chatgpt.test.mjs codex-device.test.mjs local-connect.test.mjs
+      - run: node --test server.test.mjs webui-session.test.mjs chatgpt.test.mjs codex-device.test.mjs local-connect.test.mjs local-sso.test.mjs
       - if: hashFiles('.stack') == ''
         run: sh smoke.sh

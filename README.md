@@ -101,6 +101,29 @@ Open WebUI uses the usual loopback OpenAI-compatible endpoint. This local
 preview supports text chat and streaming, not tools or an API billing
 fallback. Manage or disconnect ChatGPT from [the local connection page](http://127.0.0.1:14555/models/connect).
 
+### Mac preview with StackHub sign-in
+
+The `chatgpt-sso` profile is separate from the localhost preview and uses
+new volumes. Deploy on Apple Silicon with trusted Microstacks local HTTPS:
+
+```sh
+stack deploy 'github.com/stackhub-cloud/models?ref=chatgpt-sso' chat.microstacks.local
+```
+
+Open [chat.microstacks.local](https://chat.microstacks.local) in the same
+browser profile as StackHub staging. Auth reuses the existing StackHub
+session if available, redirects to local ChatGPT setup, and checks Models
+over its `127.0.0.1:18191` link when the browser returns to `/login/complete`.
+Connect with a device code or choose **Open WebUI without ChatGPT**.
+Stock Open WebUI calls the same Models instance on its private
+`127.0.0.1:18193/v1` link and forwards the browser's session cookie.
+
+The preview runs on a single Mac Sandbox node so Auth and Models can share
+a local read-only session projection from Models' perspective. The first
+signed-in user to open setup owns the installation. Another account cannot
+claim its model access. Signing out revokes access to the stack, not the
+saved ChatGPT connection. The local 127.0.0.1 preview is not migrated or replaced.
+
 ### Try in stock Open WebUI
 
 The `open-webui-staging` branch is a deployable Stack for the StackHub

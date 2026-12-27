@@ -186,7 +186,7 @@ async function claudeStream(source, res, base, includeUsage) {
 }
 
 export function createModelsService({ stackHubOrigin, stackHubGateway = false, ollama = false, allowOllamaPull = false,
-  fetcher = fetch, browserGrant, chatgpt }) {
+  fetcher = fetch, browserGrant, chatgpt, authorize }) {
   const origin = stackHubOrigin ? new URL(stackHubOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== stackHubOrigin)) {
     throw new Error('Configure an exact HTTPS StackHub origin.');
@@ -270,6 +270,10 @@ export function createModelsService({ stackHubOrigin, stackHubGateway = false, o
     const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(path === '/api/pull' ? 1_800_000 : 180_000)]);
     try {
       if (req.method === 'GET' && path === '/healthz') return res.writeHead(204).end();
+      if (authorize) {
+        const status = await authorize(req);
+        if (status !== 204) throw new ApiError(status === 403 ? 403 : 401, 'Sign in as the Models owner.');
+      }
       if (ollama && ((req.method === 'GET' && ollamaGet.has(path)) ||
           (req.method === 'HEAD' && path === '/') || (req.method === 'POST' && ollamaPost.has(path)))) {
         return await native(req, res, path, signal);
