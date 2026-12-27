@@ -105,7 +105,7 @@ try {
     endpoints: [port(8787, 80)], env: [bind, { key: 'MODELS_MAIL_CADDYFILE', value: Buffer.from(rootConfig).toString('base64') }], volumes: [] });
 
   const model = await open(temp, 'models/.block');
-  settings(model, { MODELS_PUBLIC_ORIGIN: origin, MODELS_APP_NAME: app === 'damail' ? 'DaMail' : 'Inbox Zero', MODELS_MAIL_CLIENT: '1' });
+  settings(model, { MODELS_PUBLIC_ORIGIN: origin, MODELS_MAIL_CLIENT: '1' });
   model.endpoints = [port(8788, 18194), port(8789, 18193)];
   model.volumes = [privateVolume('models-state', '/models-state'), privateVolume('sessions', '/stack-sessions', true),
     privateVolume('mail-model-key', '/mail-model-key')];

@@ -187,12 +187,12 @@ async function claudeStream(source, res, base, includeUsage) {
 }
 
 export function createModelsService({ stackHubOrigin, stackHubGateway = false, ollama = false, allowOllamaPull = false,
-  fetcher = fetch, browserGrant, chatgpt, authorize, preferences }) {
+  fetcher = fetch, browserGrant, chatgpt, authorize, preferences, modelConnections, acceptShortDefault = false }) {
   const origin = stackHubOrigin ? new URL(stackHubOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== stackHubOrigin)) {
     throw new Error('Configure an exact HTTPS StackHub origin.');
   }
-  if (!origin && !ollama && !chatgpt) throw new Error('Configure StackHub or enable a local backend.');
+  if (!origin && !ollama && !chatgpt && !modelConnections) throw new Error('Configure StackHub or enable a local backend.');
   if (stackHubGateway && !origin) throw new Error('Configure a StackHub origin for gateway inference.');
   if (allowOllamaPull && !ollama) throw new Error('Enable Ollama before permitting pulls.');
   let pulling = false;
@@ -302,14 +302,16 @@ export function createModelsService({ stackHubOrigin, stackHubGateway = false, o
           if (!ollama) throw error;
           return [];
         }) : [];
-        const data = [...local, ...cloud, ...plan].filter(({ id }) => !seen.has(id) && seen.add(id));
+        const connected = modelConnections ? (await modelConnections.snapshot()).flatMap(connection => connection.models) : [];
+        const data = [...local, ...cloud, ...plan, ...connected].filter(({ id }) => !seen.has(id) && seen.add(id));
         const preferred = preferences && await preferences.read();
         const selected = preferred && data.find(item => item.id === preferred);
         if (selected) data.unshift({ ...selected, id: defaultModelId, name: 'Default: ' + (selected.name || selected.id) });
         return json(res, 200, { object: 'list', data });
       }
       const body = await readBody(req);
-      if (preferences && body.model === defaultModelId) {
+      // DaMail removes a leading `models/` from IDs when it syncs a channel.
+      if (preferences && (body.model === defaultModelId || (acceptShortDefault && body.model === 'default'))) {
         const preferred = await preferences.read();
         if (!preferred) throw new ApiError(409, 'Choose a default model in Models.');
         body.model = preferred;
@@ -325,17 +327,23 @@ export function createModelsService({ stackHubOrigin, stackHubGateway = false, o
         if (!cloud) return await chatgpt.complete(body, model, res, signal);
       }
       const local = provider === 'ollama' && ollama;
-      if (local ? !isLocalModel(model) : !cloudProvider(provider, stackHubGateway) || !modelId.test(model)) {
+      const connected = await modelConnections?.endpoint(provider);
+      if (local ? !isLocalModel(model) : connected ? !isLocalModel(model) : !cloudProvider(provider, stackHubGateway) || !modelId.test(model)) {
         throw unsupported('Use a provider/model ID from /v1/models.');
       }
       if (responses && provider !== 'openai') throw unsupported('Use /v1/chat/completions for models from this provider.');
       if (!responses && (!Array.isArray(body.messages) || !body.messages.length)) throw unsupported('Messages are required.');
-      const anthropic = provider === 'anthropic' && !stackHubGateway;
+      const anthropic = provider === 'anthropic' && (!stackHubGateway || connected);
       const payload = anthropic ? claudeRequest(body, model) : { ...body, model };
       if (responses) payload.store = false;
       let upstream;
       if (local) {
         upstream = await localRequest('/v1/chat/completions', { method: 'POST', body: payload, signal });
+      } else if (connected) {
+        upstream = await fetcher(connected.base + (anthropic ? '/messages' : responses ? '/responses' : '/chat/completions'), {
+          method: 'POST', headers: { ...connected.headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload), redirect: 'error', signal,
+        });
       } else if (stackHubGateway) {
         upstream = await stackHubRequest(responses ? 'responses' : 'chat/completions', authorization, { ...payload, model: body.model }, signal);
       } else {

@@ -114,8 +114,15 @@ Open [chat.microstacks.local](https://chat.microstacks.local) in the same
 browser profile as StackHub staging. Auth reuses the existing StackHub
 session if available, redirects to local ChatGPT setup, and checks Models
 over its `127.0.0.1:18191` link when the browser returns to `/login/complete`.
-Connect with a device code or choose **Open WebUI without ChatGPT**.
-After approving the connection, choose a **Default model** and continue.
+The **Models** page can connect ChatGPT by device code or OpenAI API,
+Anthropic, and Google Gemini with their API keys. Keys stay on the
+deployment's Models volume and calls go directly to the provider.
+**Local models** reads the Mac's OpenAI-compatible server at
+`http://com.microstacks.edge.local:11434/v1` by default; change the port
+if the host serves that API elsewhere. No cloud key is sent to the host.
+Pick any connected model and select **Continue**, or choose
+**Continue without a model**. The latter clears the default without
+disconnecting any provider.
 Open WebUI selects `models/default`; the Models block resolves this ID to
 your saved choice. You can change the choice from `/models/connect`
 without reconnecting ChatGPT or changing app settings.
@@ -135,6 +142,10 @@ page after StackHub sign-in. Each stack has one private Models block;
 Auth checks it over loopback, and the mail app uses `models/default` over
 its private OpenAI-compatible dependency. The default is stored per
 deployment. Existing Gmail and Microsoft connection flows are unchanged.
+DaMail seeds a single `Local Ollama` channel for the shared gateway. Its
+default follows this page even if DaMail's internal list still shows just
+one entry. To select individual models per conversation in DaMail, sync
+that channel's upstream model list in DaMail's AI settings and save it.
 
 These single-owner previews use new volumes. ChatGPT supports text and
 structured output through Models, but does not run mail-app tools through

@@ -186,7 +186,7 @@ if (sso) {
 const library = {};
 const entry = sso ? 'local-sso.mjs' : local ? 'local-connect.mjs' : 'webui-session.mjs';
 const serve = sso ? 'serveLocalSSO' : local ? 'serveLocalModels' : 'serveWebUIModels';
-const files = ['server.mjs', entry, 'codex-device.mjs', ...(local || sso ? ['model-preferences.mjs'] : []),
+const files = ['server.mjs', entry, 'codex-device.mjs', ...(local || sso ? ['model-preferences.mjs', 'provider-connections.mjs', 'models-setup-page.mjs'] : []),
   ...(sso ? ['local-connect.mjs', 'local-owner.mjs'] : [])];
 for (const file of files) library[file] = await readFile(new URL(file, import.meta.url), 'utf8');
 const bundle = gzipSync(JSON.stringify(library)).toString('base64');
