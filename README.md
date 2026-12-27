@@ -118,8 +118,10 @@ The **Models** page can connect ChatGPT by device code or OpenAI API,
 Anthropic, and Google Gemini with their API keys. Keys stay on the
 deployment's Models volume and calls go directly to the provider.
 **Local models** reads the Mac's OpenAI-compatible server at
-`http://com.microstacks.edge.local:11434/v1` by default; change the port
-if the host serves that API elsewhere. No cloud key is sent to the host.
+`http://host.edge.microstacks.local:11434/v1` by default; change the port
+if the host serves that API elsewhere. Older releases fall back to
+`com.microstacks.edge.local` only when the usual name fails to resolve.
+No cloud key is sent to the host.
 Pick any connected model and select **Continue**, or choose
 **Continue without a model**. The latter clears the default without
 disconnecting any provider.

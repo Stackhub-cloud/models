@@ -5,7 +5,8 @@ import { ApiError } from './server.mjs';
 export const providerNames = { openai: 'OpenAI API', anthropic: 'Anthropic', gemini: 'Google Gemini', edge: 'Local models' };
 export const providerBases = { openai: 'https://api.openai.com/v1', anthropic: 'https://api.anthropic.com/v1',
   gemini: 'https://generativelanguage.googleapis.com/v1beta/openai' };
-export const edgeHost = 'com.microstacks.edge.local';
+export const edgeHost = 'host.edge.microstacks.local';
+const legacyEdgeHost = 'com.microstacks.edge.local';
 const ids = new Set(Object.keys(providerNames));
 const keyFormat = /^[\x21-\x7e]{1,1024}$/;
 const validPort = port => Number.isInteger(port) && port > 0 && port <= 65535;
@@ -30,6 +31,18 @@ function target(provider, record) {
   if (provider === 'edge') return { base: 'http://' + edgeHost + ':' + record.port + '/v1', headers: {} };
   return { base: providerBases[provider], headers: provider === 'anthropic' ?
     { 'x-api-key': record.key, 'anthropic-version': '2023-06-01' } : { Authorization: 'Bearer ' + record.key } };
+}
+
+export async function requestModelEndpoint(fetcher, url, options) {
+  const endpoint = new URL(url);
+  try { return await fetcher(endpoint, options); }
+  catch (error) {
+    if (endpoint.hostname !== edgeHost || !['ENOTFOUND', 'EAI_AGAIN'].includes(error.cause?.code ?? error.code)) throw error;
+    // Older Sandbox releases only publish this alias. Do not retry HTTP errors or established requests.
+    const host = endpoint.host;
+    endpoint.hostname = legacyEdgeHost;
+    return fetcher(endpoint, { ...options, headers: { ...options.headers, Host: host } });
+  }
 }
 
 export function modelConnections(file, { fetcher = fetch } = {}) {
@@ -67,7 +80,7 @@ export function modelConnections(file, { fetcher = fetch } = {}) {
           url.searchParams.set('limit', '100');
           if (after) url.searchParams.set('after_id', after);
         }
-        const response = await fetcher(url, { headers, signal, redirect: 'error' });
+        const response = await requestModelEndpoint(fetcher, url, { headers, signal, redirect: 'error' });
         if (!response.ok) {
           await response.body?.cancel();
           if ([401, 403].includes(response.status)) throw new ApiError(400, `${providerNames[provider]} rejected the connection.`);
@@ -118,5 +131,6 @@ export function modelConnections(file, { fetcher = fetch } = {}) {
       const record = (await read())[provider];
       if (record) return target(provider, record);
     },
+    request(fetcher, url, options) { return requestModelEndpoint(fetcher, url, options); },
   };
 }

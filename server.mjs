@@ -340,7 +340,7 @@ export function createModelsService({ stackHubOrigin, stackHubGateway = false, o
       if (local) {
         upstream = await localRequest('/v1/chat/completions', { method: 'POST', body: payload, signal });
       } else if (connected) {
-        upstream = await fetcher(connected.base + (anthropic ? '/messages' : responses ? '/responses' : '/chat/completions'), {
+        upstream = await modelConnections.request(fetcher, connected.base + (anthropic ? '/messages' : responses ? '/responses' : '/chat/completions'), {
           method: 'POST', headers: { ...connected.headers, 'Content-Type': 'application/json' },
           body: JSON.stringify(payload), redirect: 'error', signal,
         });
