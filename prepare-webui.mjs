@@ -191,7 +191,9 @@ const serve = multi ? 'serveMultiUserModels' : sso ? 'serveLocalSSO' : local ? '
 const files = ['server.mjs', entry, 'codex-device.mjs', 'codex-tools.mjs', ...(local || sso ? ['model-preferences.mjs', 'provider-connections.mjs', 'models-setup-page.mjs'] : []),
   ...(sso ? ['local-connect.mjs', 'local-owner.mjs'] : [])];
 for (const file of files) library[file] = await readFile(new URL(file, import.meta.url), 'utf8');
-const bundle = gzipSync(JSON.stringify(library)).toString('base64');
+const packed = gzipSync(JSON.stringify(library));
+packed[9] = 255; // Normalize gzip's OS marker across build platforms.
+const bundle = packed.toString('base64');
 const loader = `import { mkdtempSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
