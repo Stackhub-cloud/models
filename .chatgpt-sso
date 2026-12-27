@@ -1,3 +1,4 @@
 {
-  "origin": "https://chat.microstacks.local"
+  "origin": "https://chat-multi.microstacks.local",
+  "multiUser": true
 }

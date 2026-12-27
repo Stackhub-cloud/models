@@ -32,7 +32,7 @@
     },
     {
       "key": "STACK_AUTH_PUBLIC_ORIGIN",
-      "value": "https://chat.microstacks.local"
+      "value": "https://chat-multi.microstacks.local"
     },
     {
       "key": "STACK_AUTH_BROKER_ORIGIN",
@@ -78,12 +78,12 @@
   "volumes": [
     {
       "type": "volume",
-      "source": "models-sso-router-key",
+      "source": "models-multi-router-key",
       "target": "/auth-key"
     },
     {
       "type": "volume",
-      "source": "models-sso-sessions",
+      "source": "models-multi-sessions",
       "target": "/stack-sessions"
     }
   ]
