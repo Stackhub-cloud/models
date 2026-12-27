@@ -73,6 +73,8 @@ async function check() {
 setTimeout(check, 1600);
 </script><noscript><p><a href="${connect}">Check connection</a></p></noscript>` : ''}</main></html>`, {
         'Content-Type': 'text/html; charset=utf-8',
+        // no-referrer makes a browser's form POST send Origin: null.
+        'Referrer-Policy': 'same-origin',
         'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
       });
     }

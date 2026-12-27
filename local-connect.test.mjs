@@ -56,6 +56,8 @@ test('local ChatGPT prompts once, waits for the same browser, and survives repla
   const page = await visit(connect);
   browser = page.headers['set-cookie'][0].split(';')[0];
   assert.match(page.body, /Continue with ChatGPT/);
+  assert.equal(page.headers['referrer-policy'], 'same-origin');
+  assert.equal((await visit(connect + '/start', { method: 'POST', from: 'null' })).status, 403);
   assert.equal((await visit(connect + '/start', { method: 'POST', from: 'http://outside.invalid' })).status, 403);
   const skip = await visit(connect + '/skip', { method: 'POST' });
   assert.equal((await visit('/_models/local-ready', { cookie: skip.headers['set-cookie'][0].split(';')[0] })).status, 204);
