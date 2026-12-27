@@ -3,7 +3,7 @@ import { createServer, request } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 
 // This listener is a private dependency of the trusted, single-owner mail block.
-export function createMailModelClient({ port = 18293, readKey = () => readFile('/mail-model-key/key', 'utf8') } = {}) {
+export function createMailModelClient({ port = 18193, readKey = () => readFile('/mail-model-key/key', 'utf8') } = {}) {
   return createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (req, res) => {
   if (!((req.method === 'GET' && req.url === '/v1/models') ||
       (req.method === 'POST' && req.url === '/v1/chat/completions'))) return res.writeHead(404).end();

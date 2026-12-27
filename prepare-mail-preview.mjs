@@ -102,7 +102,7 @@ try {
 
   const model = await open(temp, 'models/.block');
   settings(model, { MODELS_PUBLIC_ORIGIN: origin, MODELS_APP_NAME: app === 'damail' ? 'DaMail' : 'Inbox Zero', MODELS_MAIL_CLIENT: '1' });
-  model.endpoints = [port(8788, 18194)];
+  model.endpoints = [port(8788, 18194), port(8789, 18193)];
   model.volumes = [privateVolume('models-state', '/models-state'), privateVolume('sessions', '/stack-sessions', true),
     privateVolume('mail-model-key', '/mail-model-key')];
   await save('models/.block', model);
@@ -139,7 +139,7 @@ try {
     volumes: [privateVolume('mail-model-key', '/mail-model-key', true)],
   };
   await save('app/model-client/.block', client);
-  await save('app/model-client/models/.block', { ...authLink, path: '/app/model-client/models', link: `${app}/models`, endpoints: [port(8789, 18293)] });
+  await save('app/model-client/models/.block', { ...authLink, path: '/app/model-client/models', link: `${app}/models`, endpoints: [port(8789, 18193)] });
   main.path = '/app';
   main.type = 'service';
   main.rank = 2;
