@@ -287,11 +287,18 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
     await restoreLocal();
     if (!connected) throw signInRequired();
     if (turn || attempt || localBusy) throw new ApiError(429, 'Another ChatGPT operation is running.');
-    if (!Array.isArray(body.messages) || !body.messages.length || body.tools?.length ||
+    // Open WebUI can attach optional tools to an otherwise plain chat. Only
+    // the text transcript reaches Codex; tool definitions are never forwarded.
+    const optional = choice => choice == null || choice === 'auto' || choice === 'none';
+    if (!optional(body.tool_choice) || !optional(body.function_call)) {
+      throw new ApiError(400, 'This ChatGPT connection cannot run a required tool.');
+    }
+    if (!Array.isArray(body.messages) || !body.messages.length ||
         body.messages.some(message => !['user', 'assistant', 'system', 'developer'].includes(message?.role) ||
+          message.tool_calls?.length || message.function_call ||
           (typeof message.content !== 'string' && !(Array.isArray(message.content) &&
             message.content.every(part => part?.type === 'text' && typeof part.text === 'string'))))) {
-      throw new ApiError(400, 'Use text chat without tools for a ChatGPT plan model.');
+      throw new ApiError(400, 'This ChatGPT connection supports text chat, not attachments or tool results.');
     }
     if (!(await catalog()).some(entry => entry.id === 'chatgpt/' + model)) throw new ApiError(404, 'ChatGPT model is unavailable.');
     if (turn || attempt || localBusy) throw new ApiError(429, 'Another ChatGPT operation is running.');

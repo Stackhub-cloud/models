@@ -41,6 +41,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       break;
     case 'turn/start':
       assert.match(params.input[0].text, /Hello chat/);
+      assert.doesNotMatch(params.input[0].text, /web_search|Optional Open WebUI tool/);
       reply({ turn: { id: 'turn' } });
       write({ id: 'denied', method: 'item/tool/call', params: {} });
       break;

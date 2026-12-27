@@ -78,8 +78,16 @@ test('local ChatGPT prompts once, waits for the same browser, and survives repla
   const api = `http://127.0.0.1:${models.address().port}/v1`;
   const catalog = await (await fetch(api + '/models')).json();
   assert.deepEqual(catalog.data.map(item => item.id), ['chatgpt/chat-test']);
-  const reply = await fetch(api + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: 'chatgpt/chat-test', messages: [{ role: 'user', content: 'Hello chat' }] }) });
+  const tools = [{ type: 'function', function: { name: 'web_search', description: 'Optional Open WebUI tool',
+    parameters: { type: 'object', properties: { query: { type: 'string' } } } } }];
+  const chat = patch => fetch(api + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'chatgpt/chat-test', messages: [{ role: 'user', content: 'Hello chat' }], tools, ...patch }) });
+  const required = await chat({ tool_choice: 'required' });
+  assert.equal(required.status, 400);
+  assert.match((await required.json()).error.message, /required tool/);
+  const attachment = await chat({ messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'unused' } }] }] });
+  assert.equal(attachment.status, 400);
+  const reply = await chat({});
   assert.equal((await reply.json()).choices[0].message.content, 'Hello from Codex');
   const logoutDeadline = Date.now() + 4000;
   while (true) {
