@@ -4,14 +4,16 @@ import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
 const [destination, profile, imageOverride] = process.argv.slice(2);
-if (!destination || (profile && !['--chatgpt-local', '--chatgpt-sso'].includes(profile)) || (imageOverride && !profile)) {
-  throw new Error('Usage: node prepare-webui.mjs OUTPUT [--chatgpt-local|--chatgpt-sso] [MODELS_IMAGE]');
+if (!destination || (profile && !['--chatgpt-local', '--chatgpt-sso', '--chatgpt-sso-multiuser'].includes(profile)) || (imageOverride && !profile)) {
+  throw new Error('Usage: node prepare-webui.mjs OUTPUT [--chatgpt-local|--chatgpt-sso|--chatgpt-sso-multiuser] [MODELS_IMAGE]');
 }
 const output = resolve(destination);
 const local = profile === '--chatgpt-local';
-const sso = profile === '--chatgpt-sso';
+const multi = profile === '--chatgpt-sso-multiuser';
+const sso = profile === '--chatgpt-sso' || multi;
+const ssoVolumes = multi ? 'models-multi' : 'models-sso';
 const localPort = 14555;
-const host = sso ? 'chat.microstacks.local' : 'models-webui.microstacks.local';
+const host = multi ? 'chat-multi.microstacks.local' : sso ? 'chat.microstacks.local' : 'models-webui.microstacks.local';
 const publicOrigin = local ? 'http://127.0.0.1:' + localPort : 'https://' + host;
 const issuer = 'https://stackhub-oauth.onrender.com';
 const root = JSON.parse(await readFile(new URL('./.block', import.meta.url), 'utf8'));
@@ -39,7 +41,7 @@ async function save(path, data) {
   await writeFile(file, JSON.stringify(data, null, 2) + '\n');
 }
 if (local) await save('.chatgpt-local', { origin: publicOrigin });
-if (sso) await save('.chatgpt-sso', { origin: publicOrigin });
+if (sso) await save('.chatgpt-sso', { origin: publicOrigin, ...(multi && { multiUser: true }) });
 function caddy(config, prefix = '') {
   const run = 'printf "%s" "$MODELS_CADDYFILE" | base64 -d | exec caddy run --config /dev/stdin --adapter caddyfile';
   const boot = prefix ? [{ key: 'MODELS_CADDY_BOOT', value: Buffer.from(prefix + run).toString('base64') }] : [];
@@ -83,7 +85,7 @@ const ssoGateway = `{
   route {
     request_header -X-StackHub-WebUI-User
     request_header -X-StackHub-Subject
-    request_header -X-StackHub-Issuer
+    request_header -X-StackHub-Issuer${multi ? '\n    request_header -X-StackHub-Models-Subject\n    request_header -X-StackHub-Models-Issuer' : ''}
     @auth path /login /login/complete /logout /api/v1/auths/signout
     handle @auth {
       reverse_proxy 127.0.0.1:18190
@@ -97,7 +99,7 @@ const ssoGateway = `{
         forward_auth 127.0.0.1:18190 {
           uri /session?navigation=1
           header_up Authorization "Bearer {$MODELS_ROUTER_KEY}"
-          copy_headers X-StackHub-WebUI-User
+          copy_headers X-StackHub-WebUI-User${multi ? ' X-StackHub-Subject X-StackHub-Issuer' : ''}
         }
         @connect path /models/connect /models/connect/*
         handle @connect {
@@ -163,7 +165,7 @@ await save('.block', {
   }
 }`, sso ? 'for i in $(seq 1 90); do [ -s /auth-key/router.key ] && break; sleep 1; done; export MODELS_ROUTER_KEY="$(cat /auth-key/router.key)"; ' : ''),
   endpoints: [port(8787, 80)],
-  ...(sso && { volumes: [volume('models-sso-router-key', '/auth-key', true)] }),
+  ...(sso && { volumes: [volume(ssoVolumes + '-router-key', '/auth-key', true)] }),
 });
 
 if (sso) {
@@ -175,7 +177,7 @@ if (sso) {
       STACK_AUTH_SETUP_PATH: '/models/connect?handoff=1', STACK_AUTH_SETUP_CHECK_URL: 'http://127.0.0.1:18191/_models/local-ready',
       STACK_AUTH_AFTER_LOGOUT: '/', STACK_AUTH_APP_SIGNOUT_PATH: '/api/v1/auths/signout',
       STACK_AUTH_ROUTER_KEY_FILE: '/auth-key/router.key', STACK_AUTH_SESSION_DIR: '/stack-sessions' })],
-    volumes: [volume('models-sso-router-key', '/auth-key'), volume('models-sso-sessions', '/stack-sessions')],
+    volumes: [volume(ssoVolumes + '-router-key', '/auth-key'), volume(ssoVolumes + '-sessions', '/stack-sessions')],
   });
   await save('auth/models/.block', {
     ...base('service', '/auth/models', modelsImage, 'models'),
@@ -184,8 +186,8 @@ if (sso) {
 }
 
 const library = {};
-const entry = sso ? 'local-sso.mjs' : local ? 'local-connect.mjs' : 'webui-session.mjs';
-const serve = sso ? 'serveLocalSSO' : local ? 'serveLocalModels' : 'serveWebUIModels';
+const entry = multi ? 'multi-user.mjs' : sso ? 'local-sso.mjs' : local ? 'local-connect.mjs' : 'webui-session.mjs';
+const serve = multi ? 'serveMultiUserModels' : sso ? 'serveLocalSSO' : local ? 'serveLocalModels' : 'serveWebUIModels';
 const files = ['server.mjs', entry, 'codex-device.mjs', 'codex-tools.mjs', ...(local || sso ? ['model-preferences.mjs', 'provider-connections.mjs', 'models-setup-page.mjs'] : []),
   ...(sso ? ['local-connect.mjs', 'local-owner.mjs'] : [])];
 for (const file of files) library[file] = await readFile(new URL(file, import.meta.url), 'utf8');
@@ -206,32 +208,42 @@ await save('models/.block', {
     ...(!local && !sso && { MODELS_STACKHUB_ORIGIN: issuer, MODELS_STACKHUB_GATEWAY: '1', MODELS_CODEX_DEVICE: '1' }),
     MODELS_WEBUI_BUNDLE: bundle })],
   endpoints: [port(8789, 18193), port(8788, 18191)],
-  volumes: sso ? [volume('models-sso-chatgpt', '/models-state'), volume('models-sso-sessions', '/stack-sessions', true)] :
+  volumes: sso ? [volume(ssoVolumes + '-chatgpt', '/models-state'), volume(ssoVolumes + '-sessions', '/stack-sessions', true),
+    ...(multi ? [volume(ssoVolumes + '-webui-key', '/webui-key')] : [])] :
     local ? [volume('models-local-chatgpt', '/models-state')] : [volume('models-webui-owner', '/owner')],
 });
-await save('models/ollama/.block', {
+if (!multi) await save('models/ollama/.block', {
   ...base('service', '/models/ollama', ollama),
   command: ['/bin/ollama'], args: ['serve'],
   env: [bind, ...env({ OLLAMA_HOST: '0.0.0.0:11434', OLLAMA_NO_CLOUD: '1' })],
   endpoints: [port(11434)],
   volumes: [volume(sso ? 'models-sso-ollama' : local ? 'models-local-ollama' : 'models-webui-ollama', '/root/.ollama')],
 });
+const privateModelsURL = 'http://127.0.0.1:18193/v1';
+const webuiBoot = 'printf "%s" "$MODELS_WEBUI_IDENTITY_PATCH" | base64 -d >/tmp/stackhub-models.py; ' +
+  'python3 /tmp/stackhub-models.py /app/backend/open_webui && exec bash start.sh';
 await save('webui/.block', {
   ...base('service', '/webui', webui),
-  command: ['bash'], args: ['start.sh'],
+  command: ['bash'], args: multi ? ['-ec', webuiBoot.replaceAll('$', '\\$')] : ['start.sh'],
   env: [bind, ...env({
     WEBUI_URL: publicOrigin, WEBUI_AUTH: 'true', WEBUI_AUTH_COOKIE_SECURE: local ? 'false' : 'true',
     ENABLE_PERSISTENT_CONFIG: 'False',
     ...(!local && { WEBUI_AUTH_TRUSTED_EMAIL_HEADER: 'X-StackHub-WebUI-User', ENABLE_LOGIN_FORM: 'false' }),
     ...(sso && { ENABLE_OLLAMA_API: 'false' }),
+    ...(multi && { DEFAULT_USER_ROLE: 'user', ENABLE_BASE_MODELS_CACHE: 'false',
+      WEBUI_SECRET_KEY_FILE: '/app/backend/data/.stackhub-webui-secret',
+      STACKHUB_PRIVATE_MODELS_URL: privateModelsURL, STACKHUB_MODELS_ISSUER: issuer,
+      STACKHUB_MODELS_KEY_FILE: '/webui-key/key',
+      MODELS_WEBUI_IDENTITY_PATCH: (await readFile(new URL('./webui-identity.py', import.meta.url))).toString('base64') }),
     ...((local || sso) && { DEFAULT_MODELS: 'models/default' }),
-    OLLAMA_BASE_URL: 'http://127.0.0.1:18193', OPENAI_API_BASE_URL: 'http://127.0.0.1:18193/v1',
+    OLLAMA_BASE_URL: 'http://127.0.0.1:18193', OPENAI_API_BASE_URL: privateModelsURL,
     OPENAI_API_KEY: 'unused-local-endpoint',
-    OPENAI_API_CONFIGS: JSON.stringify({ '0': local ? { auth_type: 'none' } : { auth_type: 'none', forward_cookies: true } }),
+    OPENAI_API_CONFIGS: JSON.stringify({ '0': local || multi ? { auth_type: 'none' } : { auth_type: 'none', forward_cookies: true } }),
     OFFLINE_MODE: 'true', ENABLE_VERSION_UPDATE_CHECK: 'false',
   })],
   endpoints: [port(8080, 18192)],
-  volumes: [volume(sso ? 'models-sso-webui' : local ? 'models-local-webui' : 'models-webui-data', '/app/backend/data')],
+  volumes: [volume(sso ? ssoVolumes + '-webui' : local ? 'models-local-webui' : 'models-webui-data', '/app/backend/data'),
+    ...(multi ? [volume(ssoVolumes + '-webui-key', '/webui-key', true)] : [])],
 });
 await save('webui/models/.block', {
   ...base('service', '/webui/models', modelsImage, 'models'),

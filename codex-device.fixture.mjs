@@ -42,6 +42,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     case 'turn/start':
       assert.match(params.input[0].text, /Hello chat/);
       assert.doesNotMatch(params.input[0].text, /web_search|Optional Open WebUI tool/);
+      if (params.input[0].text.includes('Recover from a failed reply')) {
+        const history = JSON.parse(params.input[0].text.split('\n')[1]);
+        assert.ok(history.some(item => item.role === 'user' && item.content === 'Recover from a failed reply'));
+        assert.ok(history.every(item => typeof item.content === 'string' && (item.role !== 'assistant' || item.content.trim())));
+      }
       if (params.input[0].text.includes('structured output')) assert.deepEqual(params.outputSchema, {
         type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'], additionalProperties: false,
       });
@@ -53,7 +58,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       assert.equal(id, 'denied');
       assert.equal(error.code, -32601);
       write({ method: 'item/agentMessage/delta', params: { threadId: 'thread', delta: 'Hello from Codex' } });
-      await delay(5);
+      await delay(60);
       write({ method: 'turn/completed', params: { threadId: 'thread', turn: { status: 'completed' } } });
   }
 }

@@ -59,4 +59,20 @@ test('ChatGPT device approval stays on the Models host and supports a normal app
       } } } }) });
   assert.equal(structured.status, 200);
   assert.match((await structured.json()).choices[0].message.content, /Hello from Codex/);
+
+  const send = messages => fetch(root + '/chat/completions', { method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: 'fixture=ok' },
+    body: JSON.stringify({ model: 'chatgpt/chat-test', stream: true, messages }) });
+  const [recovered, parallel] = await Promise.all([send([
+    { role: 'user', content: 'Hello chat' },
+    { role: 'assistant', content: null },
+    { role: 'assistant', content: [{ type: 'output_text', text: null }] },
+    { role: 'user', content: [{ type: 'input_text', text: 'Recover from a failed reply' }] },
+  ]), chat('fixture=ok')]);
+  for (const reply of [recovered, parallel]) {
+    assert.equal(reply.status, 200);
+    assert.match(await reply.text(), /Hello from Codex[\s\S]*data: \[DONE\]/);
+  }
+  const attachment = await send([{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'https://fixture.invalid/image' } }] }]);
+  assert.equal(attachment.status, 400);
 });

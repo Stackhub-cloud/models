@@ -21,8 +21,14 @@ jobs:
           if [ -f .stack ]; then
             out=$(mktemp -d)
             trap 'rm -r "$out"' EXIT
+            has_ollama=true
             if [ -f .chatgpt-sso ]; then
-              node prepare-webui.mjs "$out" --chatgpt-sso
+              if node -e 'process.exit(JSON.parse(require("node:fs").readFileSync(".chatgpt-sso", "utf8")).multiUser === true ? 0 : 1)'; then
+                node prepare-webui.mjs "$out" --chatgpt-sso-multiuser
+                has_ollama=false
+              else
+                node prepare-webui.mjs "$out" --chatgpt-sso
+              fi
               diff -u .chatgpt-sso "$out/.chatgpt-sso"
               diff -u auth/.block "$out/auth/.block"
               diff -u auth/models/.block "$out/auth/models/.block"
@@ -31,12 +37,23 @@ jobs:
             else
               node prepare-webui.mjs "$out"
             fi
-            for file in .stack .block models/.block models/ollama/.block webui/.block webui/models/.block; do
+            for file in .stack .block models/.block webui/.block webui/models/.block; do
               diff -u "$file" "$out/$file"
             done
+            if [ "$has_ollama" = true ]; then
+              diff -u models/ollama/.block "$out/models/ollama/.block"
+            else
+              test ! -e models/ollama/.block
+            fi
           else
             node prepare.mjs --check
           fi
-      - run: node --test server.test.mjs webui-session.test.mjs chatgpt.test.mjs codex-device.test.mjs codex-tools.test.mjs local-connect.test.mjs local-sso.test.mjs
+      - run: node --test *.test.mjs
+      - name: Test multi-user Open WebUI
+        if: hashFiles('.chatgpt-sso') != ''
+        run: |
+          if node -e 'process.exit(JSON.parse(require("node:fs").readFileSync(".chatgpt-sso", "utf8")).multiUser === true ? 0 : 1)'; then
+            bash webui-multiuser.smoke.sh
+          fi
       - if: hashFiles('.stack') == ''
         run: sh smoke.sh

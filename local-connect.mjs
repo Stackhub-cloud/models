@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createCodexDevice } from './codex-device.mjs';
 import { ApiError, createModelsService } from './server.mjs';
-import { modelPreferences } from './model-preferences.mjs';
+import { modelPreferences, suggestedDefault } from './model-preferences.mjs';
 import { modelConnections } from './provider-connections.mjs';
 import { setupPage } from './models-setup-page.mjs';
 
@@ -24,7 +24,7 @@ async function fields(req) {
   return name => params.getAll(name).length === 1 ? params.get(name) : undefined;
 }
 
-export function createLocalConnect({ origin, chatgpt, owner, preferences, listModels = () => chatgpt.catalog(), connections, mail = false }) {
+export function createLocalConnect({ origin, chatgpt, owner, preferences, listModels = () => chatgpt.catalog(), connections }) {
   const site = new URL(origin);
   if (site.origin !== origin || (owner ? site.protocol !== 'https:' :
     site.protocol !== 'http:' || site.hostname !== '127.0.0.1' || !site.port)) {
@@ -61,9 +61,9 @@ export function createLocalConnect({ origin, chatgpt, owner, preferences, listMo
       const nonce = token();
       const [available, providers, selected] = await Promise.all([preferences ? listModels().catch(() => []) : [],
         connections?.snapshot({ discoverEdge: true }).catch(() => []) ?? [], preferences?.read().catch(() => undefined)]);
-      const choices = [...available, ...providers.flatMap(item => item.models)];
+      const choices = [...new Map([...available, ...providers.flatMap(item => item.models)].map(item => [item.id, item])).values()];
       return send(httpStatus, setupPage({ nonce, connect, finish, status, note, choices, connections: providers,
-        selected, verification, preferences: Boolean(preferences), mail }), {
+        selected: suggestedDefault(choices, selected), verification, preferences: Boolean(preferences) }), {
         'Content-Type': 'text/html; charset=utf-8',
         // no-referrer makes a browser's form POST send Origin: null.
         'Referrer-Policy': 'same-origin',
@@ -118,6 +118,7 @@ export function createLocalConnect({ origin, chatgpt, owner, preferences, listMo
         const action = path.slice(connect.length + 1);
         const provider = /^provider\/(openai|anthropic|gemini|edge)(\/disconnect)?$/.exec(action);
         if (provider && connections && browser) {
+          if (provider[1] === 'openai' && !provider[2]) return send(404);
           if (provider[2]) await connections.disconnect(provider[1]);
           else {
             const field = await fields(req);
@@ -159,8 +160,7 @@ export function serveLocalModels(env, owner, authorize = owner, toolClient) {
       }).catch(() => [])]);
     return [...plan, ...local];
   }
-  createLocalConnect({ origin: env.MODELS_PUBLIC_ORIGIN, chatgpt, owner, preferences, listModels, connections,
-    mail: env.MODELS_MAIL_CLIENT === '1' }).listen(8788, bind);
+  createLocalConnect({ origin: env.MODELS_PUBLIC_ORIGIN, chatgpt, owner, preferences, listModels, connections }).listen(8788, bind);
   createModelsService({ chatgpt, ollama: true, allowOllamaPull: true, authorize, preferences,
     modelConnections: connections, acceptShortDefault: env.MODELS_MAIL_CLIENT === '1', toolClient }).listen(8789, bind);
 }

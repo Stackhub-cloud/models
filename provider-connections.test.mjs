@@ -65,19 +65,33 @@ test('connects providers locally, merges their catalog, chooses a default and ca
   });
   const first = await visit(flow);
   cookie = first.headers.get('set-cookie').split(';')[0];
-  assert.doesNotMatch(await first.text(), /Connect local models|Local models|edge\/local\/test/);
+  const initial = await first.text();
+  assert.match(initial, /Continue with ChatGPT/);
+  assert.match(initial, /Connect Anthropic/);
+  assert.match(initial, /Connect Google Gemini/);
+  assert.match(initial, /Continue without a model/);
+  assert.doesNotMatch(initial, /Connect local models|Local models|edge\/local\/test|provider\/openai|OpenAI API key/);
   edgeReachable = true;
   const reachable = await (await visit(flow)).text();
   assert.match(reachable, /Connect local models/);
+  assert.match(reachable, /Continue without a model/, 'an available but unconnected server does not provide models');
   assert.doesNotMatch(reachable, /edge\/local\/test/, 'the user has not connected the available server yet');
   assert.equal((await visit(flow + '/provider/openai', { key }, 'https://outside.test')).status, 403);
+  assert.equal((await visit(flow + '/provider/openai', { key })).status, 404);
   assert.equal((await visit(flow + '/provider/edge', { port: 'http://bad.test' })).status, 400);
   assert.ok(calls.every(([id]) => id === 'edge'));
-  for (const [id] of Object.values(endpoints)) {
+  await connections.connect('openai', { key }); // Simulate an existing connection from an earlier version.
+  for (const id of ['anthropic', 'gemini', 'edge']) {
     assert.equal((await visit(flow + '/provider/' + id, id === 'edge' ? { port: '1234' } : { key })).status, 303);
   }
   const html = await (await visit(flow)).text();
   assert.doesNotMatch(html, new RegExp(key));
+  assert.match(html, /Existing OpenAI connection/);
+  assert.match(html, /provider\/openai\/disconnect/);
+  assert.match(html, /id="model-default"/);
+  assert.equal((html.match(/ checked required/g) ?? []).length, 1, 'one default is selected when the catalog loads');
+  assert.doesNotMatch(html, /Continue without a model/);
+  assert.doesNotMatch(html, /action="\/models\/connect\/provider\/openai"/);
   for (const [id, model] of Object.values(endpoints)) assert.ok(html.includes(`${id}/${model}`));
   assert.doesNotMatch(html, /Continue to |DaMail|Inbox/);
   assert.equal((await stat(path)).mode & 0o777, 0o600);
@@ -87,6 +101,7 @@ test('connects providers locally, merges their catalog, chooses a default and ca
   for (const [id, model] of Object.values(endpoints)) {
     assert.equal((await visit(flow + '/default', { model: `${id}/${model}` })).status, 303);
     assert.equal((await visit('/_models/local-ready')).status, 204);
+    assert.ok((await (await visit(flow)).text()).includes(`value="${id}/${model}" checked required`));
     const catalog = (await (await fetch(base + '/models')).json()).data;
     assert.equal(catalog[0].id, 'models/default');
     assert.equal(catalog[0].owned_by, id);

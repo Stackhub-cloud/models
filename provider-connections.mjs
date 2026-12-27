@@ -72,14 +72,15 @@ export async function requestModelEndpoint(fetcher, url, options, resolveEdge = 
   }
 }
 
-export function modelConnections(file, { fetcher = fetch } = {}) {
+export function modelConnections(file, { fetcher = fetch, allowEdge = true } = {}) {
   const cache = new Map();
+  const enabled = id => ids.has(id) && (id !== 'edge' || allowEdge);
   let writes = Promise.resolve();
   async function read() {
     let data;
     try { data = JSON.parse(await readFile(file, 'utf8')); }
     catch (error) { if (error.code === 'ENOENT') return {}; throw error; }
-    return Object.fromEntries(Object.entries(data).filter(([id]) => ids.has(id)).map(([id, record]) => [id, config(id, record, true)]));
+    return Object.fromEntries(Object.entries(data).filter(([id]) => enabled(id)).map(([id, record]) => [id, config(id, record, true)]));
   }
   function update(provider, record) {
     const task = writes.then(async () => {
@@ -144,6 +145,7 @@ export function modelConnections(file, { fetcher = fetch } = {}) {
   }
   return {
     async connect(provider, fields) {
+      if (!enabled(provider)) throw new ApiError(404, 'Unknown model connection.');
       const record = config(provider, fields);
       const models = await catalog(provider, record);
       if (!models.length) throw new ApiError(409, 'The server did not return any chat models.');
@@ -156,7 +158,7 @@ export function modelConnections(file, { fetcher = fetch } = {}) {
     async snapshot({ discoverEdge = false } = {}) {
       const records = await read();
       const checks = Object.entries(records).map(([id, record]) => connectionStatus(id, record));
-      if (discoverEdge && !records.edge) {
+      if (allowEdge && discoverEdge && !records.edge) {
         checks.push(connectionStatus('edge', { port: defaultEdgePort }).then(status =>
           status.offline ? null : { ...status, models: [], availableOnly: true }));
       }

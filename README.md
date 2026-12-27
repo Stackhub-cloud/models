@@ -114,18 +114,19 @@ Open [chat.microstacks.local](https://chat.microstacks.local) in the same
 browser profile as StackHub staging. Auth reuses the existing StackHub
 session if available, redirects to local ChatGPT setup, and checks Models
 over its `127.0.0.1:18191` link when the browser returns to `/login/complete`.
-The **Models** page can connect ChatGPT by device code or OpenAI API,
-Anthropic, and Google Gemini with their API keys. Keys stay on the
-deployment's Models volume and calls go directly to the provider.
+The **Models** page connects ChatGPT by device code only. Anthropic and
+Google Gemini use their own API keys. Existing OpenAI API connections still
+work and can be disconnected. Credentials stay on the deployment's Models
+volume and calls go directly to the provider.
 **Local models** reads the Mac's OpenAI-compatible server at
 `http://host.edge.microstacks.local:11434/v1` by default. The Local models
 option and its catalog appear only while Models can reach the host API.
 Older releases fall back to
 `com.microstacks.edge.local` only when the usual name fails to resolve.
 No cloud key is sent to the host.
-Pick any connected model and select **Continue**, or choose
-**Continue without a model**. The latter clears the default without
-disconnecting any provider.
+The setup page keeps your saved model selected when it is available. Otherwise
+it preselects a recommended or available model. Select **Continue** to save the
+choice. If the list is empty, choose **Continue without a model**.
 Open WebUI selects `models/default`; the Models block resolves this ID to
 your saved choice. You can change the choice from `/models/connect`
 without reconnecting ChatGPT or changing app settings.
@@ -137,6 +138,30 @@ a local read-only session projection from Models' perspective. The first
 signed-in user to open setup owns the installation. Another account cannot
 claim its model access. Signing out revokes access to the stack, not the
 saved ChatGPT connection. The local 127.0.0.1 preview is not migrated or replaced.
+
+### Multi-user Open WebUI preview
+
+On a Mac with Microstacks local HTTPS configured, deploy the separate preview
+to run one Open WebUI for multiple StackHub accounts:
+
+```sh
+stack deploy 'github.com/stackhub-cloud/models?ref=chatgpt-sso-multiuser' chat-multi.microstacks.local
+```
+
+Open `https://chat-multi.microstacks.local`. Each user signs in to StackHub,
+connects their own model provider, and chooses their own default. ChatGPT uses
+device codes. This profile uses fresh volumes and does not change DaMail or the
+single-owner Open WebUI preview. It does not include a shared Ollama backend.
+
+Only the private Models connection receives the verified StackHub subject.
+Models verifies the app credential and the live StackHub session, then looks
+up connections and defaults under that account. The Open WebUI patch is tied
+to the pinned image and keeps model catalogs out of shared caches. Use the
+Stack router as the only ingress to Open WebUI. Direct API clients without a
+StackHub browser session are not supported in this preview.
+
+The smoke test runs a disposable Open WebUI with synthetic StackHub sessions
+and model providers: `bash webui-multiuser.smoke.sh`.
 
 ### Mail app previews
 

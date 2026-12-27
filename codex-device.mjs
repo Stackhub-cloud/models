@@ -12,6 +12,31 @@ const verificationUrl = 'https://auth.openai.com/codex/device';
 const loginTimeout = 15 * 60_000;
 const cliEnv = { PATH: dirname(process.execPath) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8' };
 const modelPattern = /^[A-Za-z0-9_.:-]{1,200}$/;
+const textRoles = new Set(['user', 'assistant', 'system', 'developer']);
+const textParts = new Set(['text', 'input_text', 'output_text']);
+
+function textHistory(messages) {
+  const unsupported = () => new ApiError(400, 'This ChatGPT connection supports text chat, not attachments or tool results.');
+  if (!Array.isArray(messages) || !messages.length) throw unsupported();
+  const history = [];
+  for (const message of messages) {
+    const role = message?.role;
+    if (!textRoles.has(role) || message.tool_calls?.length || message.function_call) throw unsupported();
+    let content = message.content;
+    if (Array.isArray(content)) {
+      content = content.map(part => {
+        if (!textParts.has(part?.type) || (typeof part.text !== 'string' && !(role === 'assistant' && part.text == null))) throw unsupported();
+        return part.text ?? '';
+      }).join('\n');
+    }
+    // A failed or cancelled WebUI reply may leave an empty assistant message in history.
+    if (role === 'assistant' && (content == null || (typeof content === 'string' && !content.trim()))) continue;
+    if (typeof content !== 'string') throw unsupported();
+    history.push({ role, content });
+  }
+  if (!history.length) throw unsupported();
+  return history;
+}
 
 function openRpc(binary, args, home, cwd) {
   const child = spawn(binary, [...args, 'app-server', '--stdio',
@@ -84,8 +109,31 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
   const packageDir = join(directory, 'runtime-' + version);
   const device = randomBytes(32).toString('base64url');
   let runtime, setup, currentGrant, relay, result, attempt, timer, cached, turn, activeCommand;
-  let connected = false, polling = false, shuttingDown = false, restoring, localBusy = false;
+  let connected = false, polling = false, shuttingDown = false, restoring, localBusy = false, textActive = false;
+  const textQueue = [];
   const signInRequired = () => new ApiError(401, local ? 'Connect ChatGPT at /models/connect.' : 'Connect ChatGPT in StackHub My Models.');
+
+  function releaseText() {
+    const next = textQueue.shift();
+    if (next) next.run();
+    else textActive = false;
+  }
+
+  function waitForText(signal) {
+    signal.throwIfAborted();
+    if (!textActive) { textActive = true; return; }
+    if (textQueue.length >= 4) throw new ApiError(429, 'Too many ChatGPT requests are waiting. Please retry shortly.');
+    return new Promise((resolve, reject) => {
+      const next = { run() { signal.removeEventListener('abort', abort); resolve(); } };
+      const abort = () => {
+        const index = textQueue.indexOf(next);
+        if (index !== -1) textQueue.splice(index, 1);
+        reject(signal.reason);
+      };
+      textQueue.push(next);
+      signal.addEventListener('abort', abort, { once: true });
+    });
+  }
 
   async function executable() {
     if (binary) return binary;
@@ -258,7 +306,7 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
 
   async function localAction(action) {
     if (!local || !['start', 'cancel', 'disconnect'].includes(action)) throw new Error('Unsupported local ChatGPT action.');
-    if (localBusy || turn || (attempt && action === 'start')) throw new ApiError(409, 'Another ChatGPT operation is in progress.');
+    if (localBusy || turn || textActive || (attempt && action === 'start')) throw new ApiError(409, 'Another ChatGPT operation is in progress.');
     localBusy = true;
     try {
       await restoreLocal();
@@ -282,12 +330,24 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
       if (!cursor) break;
     }
     const models = entries.map(entry => ({ id: 'chatgpt/' + entry.model, name: entry.displayName || entry.model,
-      object: 'model', created: 0, owned_by: 'chatgpt' }));
+      object: 'model', created: 0, owned_by: 'chatgpt', ...(entry.isDefault === true && { recommended: true }) }));
     cached = { models, expires: Date.now() + 300_000 };
     return models;
   }
 
   async function complete(body, model, res, signal, toolScope) {
+    if (toolScope) {
+      if (textActive) throw new ApiError(429, 'Another ChatGPT operation is running.');
+      return runCompletion(body, model, res, signal, toolScope);
+    }
+    await waitForText(signal);
+    try {
+      signal.throwIfAborted();
+      return await runCompletion(body, model, res, signal);
+    } finally { releaseText(); }
+  }
+
+  async function runCompletion(body, model, res, signal, toolScope) {
     await restoreLocal();
     if (!connected) throw signInRequired();
     if (toolScope && Array.isArray(body.messages) && body.messages.at(-1)?.role === 'tool') {
@@ -301,13 +361,7 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
     if (!optional(body.tool_choice) || !optional(body.function_call)) {
       throw new ApiError(400, 'This ChatGPT connection cannot run a required tool.');
     }
-    if (!Array.isArray(body.messages) || !body.messages.length ||
-        body.messages.some(message => !['user', 'assistant', 'system', 'developer'].includes(message?.role) ||
-          message.tool_calls?.length || message.function_call ||
-          (typeof message.content !== 'string' && !(Array.isArray(message.content) &&
-            message.content.every(part => part?.type === 'text' && typeof part.text === 'string'))))) {
-      throw new ApiError(400, 'This ChatGPT connection supports text chat, not attachments or tool results.');
-    }
+    const input = textHistory(body.messages);
     if (!(await catalog()).some(entry => entry.id === 'chatgpt/' + model)) throw new ApiError(404, 'ChatGPT model is unavailable.');
     const format = body.response_format;
     const outputSchema = format?.type === 'json_schema' ? format.json_schema?.schema : undefined;
@@ -321,7 +375,7 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
     if (toolScope && body.tools !== undefined && body.tool_choice !== 'none' && !outputSchema) {
       const tools = codexTools(body);
       if (tools.length) {
-        const active = createToolTurn({ rpc, cwd, model, scope: toolScope, body, tools,
+        const active = createToolTurn({ rpc, cwd, model, scope: toolScope, body: { ...body, messages: input }, tools,
           done: () => { if (turn === active) turn = undefined; } });
         turn = active;
         return active.start(res, signal);
@@ -360,8 +414,6 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
         chunk({ role: 'assistant' });
       }
       signal.throwIfAborted();
-      const input = body.messages.map(({ role, content }) => ({ role,
-        content: typeof content === 'string' ? content : content.map(part => part.text).join('\n') }));
       const started = await rpc.request('turn/start', { threadId, input: [{
         type: 'text', text: 'Respond to this chat transcript:\n' + JSON.stringify(input), textElements: [],
       }], ...(outputSchema && { outputSchema }) });

@@ -187,7 +187,8 @@ async function claudeStream(source, res, base, includeUsage) {
 }
 
 export function createModelsService({ stackHubOrigin, stackHubGateway = false, ollama = false, allowOllamaPull = false,
-  fetcher = fetch, browserGrant, chatgpt, authorize, preferences, modelConnections, acceptShortDefault = false, toolClient }) {
+  fetcher = fetch, browserGrant, chatgpt, authorize, preferences, modelConnections, acceptShortDefault = false, toolClient,
+  restrictToCatalog = false }) {
   const origin = stackHubOrigin ? new URL(stackHubOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== stackHubOrigin)) {
     throw new Error('Configure an exact HTTPS StackHub origin.');
@@ -328,6 +329,10 @@ export function createModelsService({ stackHubOrigin, stackHubGateway = false, o
       }
       const local = provider === 'ollama' && ollama;
       const connected = await modelConnections?.endpoint(provider);
+      if (restrictToCatalog && !local && (!connected || !(await modelConnections.snapshot()).some(connection =>
+        connection.id === provider && connection.models.some(item => item.id === body.model)))) {
+        throw new ApiError(404, 'This model is not available for this account.');
+      }
       if (local ? !isLocalModel(model) : connected ? !isLocalModel(model) : !cloudProvider(provider, stackHubGateway) || !modelId.test(model)) {
         throw unsupported('Use a provider/model ID from /v1/models.');
       }

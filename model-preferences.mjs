@@ -2,6 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 
 const selectable = /^(?:chatgpt|ollama|openai|anthropic|gemini|edge)\/[A-Za-z0-9_.:/-]{1,200}$/;
+const flagship = /(?:^|[/.:-])(?:opus|pro|sol|ultra)(?:[/.:-]|$)/i;
+const lightweight = /(?:^|[/.:-])(?:mini|nano|flash|lite|haiku)(?:[/.:-]|$)/i;
+
+export function suggestedDefault(catalog, saved) {
+  const choices = catalog.filter(item => typeof item?.id === 'string' && selectable.test(item.id));
+  return (choices.find(item => item.id === saved) ?? choices.find(item => item.recommended === true) ??
+    choices.find(item => flagship.test(item.id) && !lightweight.test(item.id)) ?? choices[0])?.id;
+}
 
 export function modelPreferences(file) {
   async function state() {
