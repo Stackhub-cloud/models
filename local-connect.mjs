@@ -60,7 +60,7 @@ export function createLocalConnect({ origin, chatgpt, owner, preferences, listMo
     async function page(status, note = '', httpStatus = 200) {
       const nonce = token();
       const [available, providers, selected] = await Promise.all([preferences ? listModels().catch(() => []) : [],
-        connections?.snapshot().catch(() => []) ?? [], preferences?.read().catch(() => undefined)]);
+        connections?.snapshot({ discoverEdge: true }).catch(() => []) ?? [], preferences?.read().catch(() => undefined)]);
       const choices = [...available, ...providers.flatMap(item => item.models)];
       return send(httpStatus, setupPage({ nonce, connect, finish, status, note, choices, connections: providers,
         selected, verification, preferences: Boolean(preferences), mail }), {

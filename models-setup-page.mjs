@@ -39,10 +39,12 @@ export function setupPage({ nonce, connect, finish, status, connections, choices
     '<label>API key<input name="key" type="password" maxlength="1024" required autocomplete="off"></label>'}<button class="primary">Connect</button></form>`;
   const provider = (id, name) => {
     const current = active.get(id);
-    return `<div class="provider row"><div class="identity"><b>${name}</b><span class="status${current && !current.offline ? ' ok' : ''}">${current ?
-      current.offline ? 'Unavailable' : 'Connected &middot; ' + count(id) : 'Not connected'}</span></div>
-<details><summary>${current ? 'Manage' : 'Connect ' + (id === 'edge' ? 'local models' : name)}</summary>${apiFields(id, current?.port)}
-${current ? `<div class="manage">${form('provider/' + id + '/disconnect', 'Disconnect')}</div>` : ''}</details></div>`;
+    if (id === 'edge' && (!current || current.offline)) return '';
+    const connected = current && !current.availableOnly;
+    return `<div class="provider row"><div class="identity"><b>${name}</b><span class="status${connected && !current.offline ? ' ok' : ''}">${connected ?
+      current.offline ? 'Unavailable' : 'Connected &middot; ' + count(id) : current?.availableOnly ? 'Available' : 'Not connected'}</span></div>
+<details><summary>${connected ? 'Manage' : 'Connect ' + (id === 'edge' ? 'local models' : name)}</summary>${apiFields(id, current?.port)}
+${connected ? `<div class="manage">${form('provider/' + id + '/disconnect', 'Disconnect')}</div>` : ''}</details></div>`;
   };
   const openai = active.get('openai');
   const connectionState = pending ? 'Awaiting approval' : busy ? 'Connection in progress' : status.connected ? 'ChatGPT connected' : 'Not connected';
