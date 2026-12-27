@@ -1,0 +1,4 @@
+FROM node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
+RUN npm install --prefix /opt/models-codex --ignore-scripts --no-audit --no-fund --save-exact @openai/codex@0.180.0 \
+    && /opt/models-codex/node_modules/.bin/codex --version \
+    && npm cache clean --force

@@ -10,6 +10,7 @@ const providers = {
   gemini: 'https://generativelanguage.googleapis.com/v1beta/openai',
   anthropic: 'https://api.anthropic.com/v1',
 };
+const cloudProvider = (provider, gateway) => Object.hasOwn(providers, provider) || (gateway && provider === 'chatgpt');
 const modelId = /^[a-zA-Z0-9_.:-]{1,200}$/;
 const ollamaId = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)*(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]*)?$/;
 const pullId = /^(?:[a-zA-Z0-9_][a-zA-Z0-9_-]*\/)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]*)?$/;
@@ -184,12 +185,14 @@ async function claudeStream(source, res, base, includeUsage) {
   res.end('data: [DONE]\n\n');
 }
 
-export function createModelsService({ stackHubOrigin, ollama = false, allowOllamaPull = false, fetcher = fetch, browserGrant, chatgpt }) {
+export function createModelsService({ stackHubOrigin, stackHubGateway = false, ollama = false, allowOllamaPull = false,
+  fetcher = fetch, browserGrant, chatgpt }) {
   const origin = stackHubOrigin ? new URL(stackHubOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== stackHubOrigin)) {
     throw new Error('Configure an exact HTTPS StackHub origin.');
   }
   if (!origin && !ollama && !chatgpt) throw new Error('Configure StackHub or enable a local backend.');
+  if (stackHubGateway && !origin) throw new Error('Configure a StackHub origin for gateway inference.');
   if (allowOllamaPull && !ollama) throw new Error('Enable Ollama before permitting pulls.');
   let pulling = false;
 
@@ -241,13 +244,16 @@ export function createModelsService({ stackHubOrigin, ollama = false, allowOllam
       if (pull) pulling = false;
     }
   }
-  async function broker(path, authorization, body, signal) {
+  function stackHubRequest(path, authorization, body, signal) {
     if (!origin) throw new ApiError(404, 'Cloud models are not configured.');
     if (!authorization || !grant.test(authorization)) throw new ApiError(401, 'A current StackHub model grant is required.');
-    const response = await fetcher(new URL('/api/my-models/app/' + path, origin), {
+    return fetcher(new URL('/api/my-models/app/' + path, origin), {
       method: 'POST', headers: { Authorization: authorization, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+      body: JSON.stringify(body), redirect: 'error', signal,
     });
+  }
+  async function broker(path, authorization, body, signal) {
+    const response = await stackHubRequest(path, authorization, body, AbortSignal.any([signal, AbortSignal.timeout(8000)]));
     if (response.status === 401 || response.status === 403) throw new ApiError(401, 'A current StackHub model grant is required.');
     if (path === 'credential' && response.status === 404) throw new ApiError(404, 'This model is not available for this account.');
     if (!response.ok) throw new ApiError(503, 'StackHub My Models is unavailable.');
@@ -280,14 +286,14 @@ export function createModelsService({ stackHubOrigin, ollama = false, allowOllam
         // Stock local clients may send no token or a placeholder API key. Only
         // a StackHub model grant can add the caller's cloud catalog.
         const wantsCloud = origin && (!ollama || authorization?.startsWith('Bearer stack_models_'));
-        const { connections } = wantsCloud ? await broker('catalog', authorization, {}, signal) : { connections: [] };
+        const { connections, hostedChatGPT } = wantsCloud ? await broker('catalog', authorization, {}, signal) : { connections: [] };
         const local = ollama ? await localCatalog(AbortSignal.any([signal, AbortSignal.timeout(2000)])).catch(() => []) : [];
         const seen = new Set();
-        const cloud = connections.flatMap(({ provider, models }) => Object.hasOwn(providers, provider) ?
+        const cloud = connections.flatMap(({ provider, models }) => cloudProvider(provider, stackHubGateway) ?
           models.filter(id => typeof id === 'string' && modelId.test(id)).map(model => ({
             id: provider + '/' + model, object: 'model', created: 0, owned_by: provider,
           })) : []);
-        const plan = chatgpt ? await chatgpt.catalog(signal).catch(error => {
+        const plan = !hostedChatGPT && chatgpt && (!browserGrant || grant.test(authorization ?? '')) ? await chatgpt.catalog(signal).catch(error => {
           if (!ollama) throw error;
           return [];
         }) : [];
@@ -299,21 +305,26 @@ export function createModelsService({ stackHubOrigin, ollama = false, allowOllam
       const provider = slash > 0 ? body.model.slice(0, slash) : '';
       const model = slash > 0 ? body.model.slice(slash + 1) : '';
       if (chatgpt && provider === 'chatgpt') {
+        if (browserGrant && !grant.test(authorization ?? '')) throw new ApiError(401, 'Sign in to this Models deployment.');
         if (responses) throw unsupported('Use /v1/chat/completions for ChatGPT plan models.');
-        return await chatgpt.complete(body, model, res, signal);
+        const cloud = stackHubGateway && grant.test(authorization ?? '') &&
+          (await broker('catalog', authorization, {}, signal)).hostedChatGPT;
+        if (!cloud) return await chatgpt.complete(body, model, res, signal);
       }
       const local = provider === 'ollama' && ollama;
-      if (local ? !isLocalModel(model) : !Object.hasOwn(providers, provider) || !modelId.test(model)) {
+      if (local ? !isLocalModel(model) : !cloudProvider(provider, stackHubGateway) || !modelId.test(model)) {
         throw unsupported('Use a provider/model ID from /v1/models.');
       }
       if (responses && provider !== 'openai') throw unsupported('Use /v1/chat/completions for models from this provider.');
       if (!responses && (!Array.isArray(body.messages) || !body.messages.length)) throw unsupported('Messages are required.');
-      const anthropic = provider === 'anthropic';
+      const anthropic = provider === 'anthropic' && !stackHubGateway;
       const payload = anthropic ? claudeRequest(body, model) : { ...body, model };
       if (responses) payload.store = false;
       let upstream;
       if (local) {
         upstream = await localRequest('/v1/chat/completions', { method: 'POST', body: payload, signal });
+      } else if (stackHubGateway) {
+        upstream = await stackHubRequest(responses ? 'responses' : 'chat/completions', authorization, { ...payload, model: body.model }, signal);
       } else {
         const { apiKey: secret } = await broker('credential', authorization, { provider, model }, signal);
         if (typeof secret !== 'string' || !apiKey.test(secret)) throw new ApiError(503, 'A provider credential is unavailable.');
@@ -327,6 +338,11 @@ export function createModelsService({ stackHubOrigin, ollama = false, allowOllam
       if (!upstream.ok) {
         await upstream.body?.cancel();
         if (local && upstream.status === 404) throw new ApiError(404, 'This model is not installed in Ollama.');
+        if (!local && stackHubGateway) {
+          if (upstream.status === 401) throw new ApiError(401, 'Sign in again to access My Models.');
+          if (upstream.status === 404) throw new ApiError(404, 'This model is not available for this account.');
+          if (upstream.status === 503) throw new ApiError(503, 'The StackHub models gateway is unavailable.');
+        }
         const status = upstream.status === 429 ? 429 : [400, 413, 422].includes(upstream.status) ? 400 : 502;
         throw new ApiError(status, status === 429 ? 'The model provider rate limited this request.' : 'The model provider rejected this request.');
       }
@@ -356,6 +372,7 @@ export function createModelsService({ stackHubOrigin, ollama = false, allowOllam
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   createModelsService({ stackHubOrigin: process.env.MODELS_STACKHUB_ORIGIN,
+    stackHubGateway: process.env.MODELS_STACKHUB_GATEWAY === '1',
     ollama: process.env.MODELS_OLLAMA === '1', allowOllamaPull: process.env.MODELS_OLLAMA_ALLOW_PULL === '1' })
     .listen(Number(process.env.MODELS_PORT || 8789), process.env.BIND_ADDRESS || process.env.MODELS_HOST || '127.0.0.1');
 }

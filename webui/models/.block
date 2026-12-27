@@ -4,9 +4,9 @@
   "name": "models",
   "path": "/webui/models",
   "rank": 2,
-  "hash": "fa04fd85c4ce2d09a6e19da4f07ef16f",
+  "hash": "fd06a8884629e4a3bd71e04854d49090",
   "image": {
-    "name": "node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f"
+    "name": "microstacks/models-codex@sha256:d78329252b3e923227298e67ef0fd3fbc50ebd92d9c411f1c84e7f054f5b4d62"
   },
   "mode": "relative",
   "health": {

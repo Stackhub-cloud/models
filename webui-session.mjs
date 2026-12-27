@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { link, readFile, writeFile, unlink } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createModelsService } from './server.mjs';
+import { createCodexDevice } from './codex-device.mjs';
 
 const opaque = /^[A-Za-z0-9_-]{43}$/;
 const opaqueValue = value => typeof value === 'string' && opaque.test(value);
@@ -19,7 +20,7 @@ const htmlEscape = value => value.replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[c]);
 
-export function createWebUISessions({ publicOrigin, issuer, ownerFile, fetcher = fetch, now = Date.now }) {
+export function createWebUISessions({ publicOrigin, issuer, ownerFile, fetcher = fetch, now = Date.now, onGrant, onRevoke }) {
   for (const value of [publicOrigin, issuer]) {
     if (!value?.startsWith('https://') || new URL(value).origin !== value) throw new Error('Use exact HTTPS origins for the browser and StackHub.');
   }
@@ -79,6 +80,7 @@ export function createWebUISessions({ publicOrigin, issuer, ownerFile, fetcher =
         const account = session(req);
         const cookie = browserCookie(req, 'session');
         if (cookie) map.delete(sha(cookie));
+        if (account?.grant) onRevoke?.(account.grant);
         if (account?.grant) await remote('/models-revoke', { modelSession: account.grant }).catch(() => {});
         return send(200, '{"status":true,"redirect_url":"/login"}', {
           'Content-Type': 'application/json',
@@ -110,6 +112,7 @@ export function createWebUISessions({ publicOrigin, issuer, ownerFile, fetcher =
         if (map.size >= 4096) return send(429);
         const local = newToken();
         map.set(sha(local), { subject: result.identity.subject, grant: result.modelSession, expires: now() + 28_800_000 });
+        onGrant?.(result.modelSession);
         return redirect('/', [setCookie('session', local, 28_800), setCookie('attempt', '', 0)]);
       }
       if (attempts.size >= 128) return send(429);
@@ -135,11 +138,15 @@ export function createWebUISessions({ publicOrigin, issuer, ownerFile, fetcher =
 
 export function serveWebUIModels(env) {
   const bind = env.BIND_ADDRESS || '0.0.0.0';
+  const chatgpt = env.MODELS_CODEX_DEVICE === '1' ? createCodexDevice({
+    issuer: env.MODELS_STACKHUB_ORIGIN, directory: '/owner/chatgpt',
+  }) : undefined;
   const { auth, browserGrant } = createWebUISessions({
     publicOrigin: env.MODELS_PUBLIC_ORIGIN, issuer: env.MODELS_STACKHUB_ORIGIN,
-    ownerFile: '/owner/subject',
+    ownerFile: '/owner/subject', onGrant: chatgpt?.attach, onRevoke: chatgpt?.detach,
   });
   auth.listen(8788, bind);
-  createModelsService({ stackHubOrigin: env.MODELS_STACKHUB_ORIGIN, browserGrant, ollama: true, allowOllamaPull: true })
+  createModelsService({ stackHubOrigin: env.MODELS_STACKHUB_ORIGIN, stackHubGateway: env.MODELS_STACKHUB_GATEWAY === '1',
+    browserGrant, chatgpt, ollama: true, allowOllamaPull: true })
     .listen(8789, bind);
 }

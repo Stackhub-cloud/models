@@ -39,16 +39,20 @@ test('stock WebUI forwards a verified Models session without a provider API key'
   } });
   const auth = app.auth.listen(0, '127.0.0.1');
   await once(auth, 'listening');
-  const models = createModelsService({ stackHubOrigin: issuer, browserGrant: app.browserGrant, ollama: true,
+  const models = createModelsService({ stackHubOrigin: issuer, stackHubGateway: true, browserGrant: app.browserGrant, ollama: true,
     async fetcher(url, init) {
       if (url === 'http://127.0.0.1:11434/v1/models') return Response.json({ data: [{ id: 'local' }] });
       assert.equal(init.headers.Authorization, 'Bearer ' + modelGrant('a'));
       assert.equal(init.headers.Cookie, undefined);
       if (new URL(url).pathname === '/api/my-models/app/catalog') {
-        return Response.json({ connections: [{ provider: 'anthropic', models: ['claude-test'] }] });
+        return Response.json({ hostedChatGPT: true, connections: [
+          { provider: 'anthropic', models: ['claude-test'] }, { provider: 'chatgpt', models: ['gpt-plan'] },
+        ] });
       }
-      assert.deepEqual(JSON.parse(init.body), { model: 'claude-test', provider: 'anthropic' });
-      return Response.json({ apiKey: 'synthetic-key' });
+      assert.equal(new URL(url).pathname, '/api/my-models/app/chat/completions');
+      assert.deepEqual(JSON.parse(init.body), { model: 'chatgpt/gpt-plan', messages: [{ role: 'user', content: 'Hello' }], stream: true });
+      return new Response('data: {"choices":[{"delta":{"content":"hello"}}]}\n\ndata: [DONE]\n\n',
+        { headers: { 'Content-Type': 'text/event-stream' } });
     } }).listen(0, '127.0.0.1');
   await once(models, 'listening');
   t.after(() => { for (const server of [auth, models]) { server.closeAllConnections(); server.close(); } });
@@ -76,9 +80,15 @@ test('stock WebUI forwards a verified Models session without a provider API key'
   assert.equal(checked.headers.get('x-stackhub-webui-user'), subject('a') + '@stackhub.local');
   assert.equal(await readFile(ownerFile, 'utf8'), subject('a'));
   const list = await openai(session);
-  assert.deepEqual(list.data.map(item => item.id), ['ollama/local', 'anthropic/claude-test']);
+  assert.deepEqual(list.data.map(item => item.id), ['ollama/local', 'anthropic/claude-test', 'chatgpt/gpt-plan']);
   assert.deepEqual((await openai('', 'Bearer ' + modelGrant('a'))).data.map(item => item.id), ['ollama/local']);
   assert.ok(!JSON.stringify(list).includes(modelGrant('a')));
+  const speak = cookie => fetch(`http://127.0.0.1:${models.address().port}/v1/chat/completions`, {
+    method: 'POST', headers: { cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'chatgpt/gpt-plan', messages: [{ role: 'user', content: 'Hello' }], stream: true }),
+  });
+  assert.equal((await speak('')).status, 401);
+  assert.match(await (await speak(session)).text(), /data: \[DONE\]/);
   who = 'b';
   const b = await start();
   assert.equal((await complete(b)).status, 403);
