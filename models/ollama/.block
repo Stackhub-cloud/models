@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "type": "service",
+  "name": "ollama",
+  "path": "/models/ollama",
+  "rank": 2,
+  "hash": "cffb3bec5561b95eba903fac0cfc7340",
+  "image": {
+    "name": "ollama/ollama@sha256:4dea9fb511947e24a84237bb636b0203abcb2ff0d3fbc7b4ff865deb91362131"
+  },
+  "mode": "relative",
+  "health": {
+    "disabled": true
+  },
+  "command": [
+    "/bin/ollama"
+  ],
+  "args": [
+    "serve"
+  ],
+  "env": [
+    {
+      "key": "com.microstacks.block.bind",
+      "value": "true"
+    },
+    {
+      "key": "OLLAMA_HOST",
+      "value": "0.0.0.0:11434"
+    },
+    {
+      "key": "OLLAMA_NO_CLOUD",
+      "value": "1"
+    }
+  ],
+  "endpoints": [
+    {
+      "port": 11434,
+      "protocol": "tcp"
+    }
+  ],
+  "volumes": [
+    {
+      "type": "volume",
+      "source": "models-sso-ollama",
+      "target": "/root/.ollama"
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "type": "gateway",
+  "image": {
+    "name": "caddy:2"
+  },
+  "mode": "relative",
+  "health": {
+    "disabled": true
+  },
+  "command": [
+    "/bin/sh"
+  ],
+  "args": [
+    "-ec",
+    "printf \"%s\" \"\\$MODELS_CADDYFILE\" | base64 -d | exec caddy run --config /dev/stdin --adapter caddyfile"
+  ],
+  "env": [
+    {
+      "key": "com.microstacks.block.bind",
+      "value": "true"
+    },
+    {
+      "key": "MODELS_CADDYFILE",
+      "value": "ewogIGFkbWluIG9mZgogIGF1dG9faHR0cHMgZGlzYWJsZV9yZWRpcmVjdHMKfQpodHRwOi8vY2hhdC5taWNyb3N0YWNrcy5sb2NhbCB7CiAgYmluZCB7JEJJTkRfQUREUkVTUzowLjAuMC4wfQogIHJlZGlyIGh0dHBzOi8vY2hhdC5taWNyb3N0YWNrcy5sb2NhbHt1cml9IDMwOAp9Cmh0dHBzOi8vY2hhdC5taWNyb3N0YWNrcy5sb2NhbCB7CiAgYmluZCB7JEJJTkRfQUREUkVTUzowLjAuMC4wfQogIHRscyAvcnVuL21pY3Jvc3RhY2tzL3Rscy9sb2NhbC93aWxkY2FyZC5jcnQgL3J1bi9taWNyb3N0YWNrcy90bHMvbG9jYWwvd2lsZGNhcmQua2V5CiAgcmV2ZXJzZV9wcm94eSAxMjcuMC4wLjE6ODAKfQ=="
+    }
+  ],
+  "endpoints": [
+    {
+      "port": 80,
+      "protocol": "tcp"
+    },
+    {
+      "port": 443,
+      "protocol": "tcp"
+    }
+  ],
+  "volumes": [
+    {
+      "type": "volume",
+      "source": "microstacks-local-tls",
+      "target": "/run/microstacks/tls",
+      "readOnly": true
+    }
+  ]
+}
