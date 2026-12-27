@@ -145,15 +145,15 @@ page after StackHub sign-in. Each stack has one private Models block;
 Auth checks it over loopback, and the mail app uses `models/default` over
 its private OpenAI-compatible dependency. The default is stored per
 deployment. Existing Gmail and Microsoft connection flows are unchanged.
-DaMail seeds a single `Local Ollama` channel for the shared gateway. Its
-default follows this page even if DaMail's internal list still shows just
-one entry. To select individual models per conversation in DaMail, sync
-that channel's upstream model list in DaMail's AI settings and save it.
+DaMail reads the shared gateway's live model catalog when its assistant
+opens. Pick any available model per conversation or use `models/default`
+to follow the selection made during setup.
 
-These single-owner previews use new volumes. ChatGPT supports text and
-structured output through Models, but does not run mail-app tools through
-the gateway. The setup page warns that mail AI features can send mail
-content to the selected model. Skip setup to leave model access disabled.
+In the updated DaMail preview, ChatGPT can request mail tools through
+the private Models client. DaMail executes the tools with the signed-in
+user's permissions; Models does not connect to the mailbox. Mail AI
+features can send tool results to the selected model. Skip setup to
+leave model access disabled.
 
 ### Try in stock Open WebUI
 

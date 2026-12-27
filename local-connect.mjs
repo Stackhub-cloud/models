@@ -143,7 +143,7 @@ export function createLocalConnect({ origin, chatgpt, owner, preferences, listMo
   });
 }
 
-export function serveLocalModels(env, owner, authorize = owner) {
+export function serveLocalModels(env, owner, authorize = owner, toolClient) {
   const chatgpt = createCodexDevice({ directory: '/models-state/codex', local: true,
     binary: '/opt/models-codex/node_modules/.bin/codex' });
   const bind = env.BIND_ADDRESS || '127.0.0.1';
@@ -162,5 +162,5 @@ export function serveLocalModels(env, owner, authorize = owner) {
   createLocalConnect({ origin: env.MODELS_PUBLIC_ORIGIN, chatgpt, owner, preferences, listModels, connections,
     mail: env.MODELS_MAIL_CLIENT === '1' }).listen(8788, bind);
   createModelsService({ chatgpt, ollama: true, allowOllamaPull: true, authorize, preferences,
-    modelConnections: connections, acceptShortDefault: env.MODELS_MAIL_CLIENT === '1' }).listen(8789, bind);
+    modelConnections: connections, acceptShortDefault: env.MODELS_MAIL_CLIENT === '1', toolClient }).listen(8789, bind);
 }
