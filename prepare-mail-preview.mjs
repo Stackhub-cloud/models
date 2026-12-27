@@ -66,11 +66,15 @@ try {
 `;
   const bind = { key: 'com.microstacks.block.bind', value: 'true' };
   const originBlock = config.slice(config.indexOf(origin + ' {') + origin.length + 2).trimEnd();
+  const appPort = 18195;
   const rootConfig = '{\n  admin off\n}\n:8787 {' + originBlock
     .replace(/^\s*(?:bind|tls) .+$/gm, '')
     .replace(/^(\s*reverse_proxy [^\n]*?)127\.0\.0\.1:80$/gm,
-      (_, directive) => `${directive}127.0.0.1:18195 {\n        header_up X-Forwarded-Proto https\n      }`)
+      (_, directive) => `${directive}127.0.0.1:${appPort} {\n        header_up X-Forwarded-Proto https\n      }`)
+    .replace(/^(\s*forward_auth [^\n]*?)127\.0\.0\.1:80 \{$/gm,
+      (_, directive) => `${directive}127.0.0.1:${appPort} {\n        header_up X-Forwarded-Proto https`)
     .replace('\troute {', '\troute {\n' + routes);
+  if (/\b127\.0\.0\.1:80\b/.test(rootConfig)) throw new Error('The app gateway still refers to its old app port.');
   caddy.value = Buffer.from(config.slice(0, config.indexOf(origin + ' {')) + `${origin} {
     bind {$BIND_ADDRESS:0.0.0.0}
     tls /run/microstacks/tls/local/wildcard.crt /run/microstacks/tls/local/wildcard.key
@@ -101,7 +105,7 @@ try {
     endpoints: [port(8787, 80)], env: [bind, { key: 'MODELS_MAIL_CADDYFILE', value: Buffer.from(rootConfig).toString('base64') }], volumes: [] });
 
   const model = await open(temp, 'models/.block');
-  settings(model, { MODELS_PUBLIC_ORIGIN: origin, MODELS_APP_NAME: app === 'damail' ? 'DaMail' : 'Inbox Zero', MODELS_MAIL_CLIENT: '1' });
+  settings(model, { MODELS_PUBLIC_ORIGIN: origin, MODELS_MAIL_CLIENT: '1' });
   model.endpoints = [port(8788, 18194), port(8789, 18193)];
   model.volumes = [privateVolume('models-state', '/models-state'), privateVolume('sessions', '/stack-sessions', true),
     privateVolume('mail-model-key', '/mail-model-key')];
@@ -144,7 +148,7 @@ try {
   main.type = 'service';
   main.rank = 2;
   main.name = 'app';
-  main.endpoints = main.endpoints.map(entry => ({ ...entry, virtual: 18195 }));
+  main.endpoints = main.endpoints.map(entry => ({ ...entry, virtual: appPort }));
   if (app === 'inbox') main.env = main.env.filter(entry => !['OLLAMA_BASE_URL', 'OLLAMA_MODEL', 'LOCAL_LLM_THINKING'].includes(entry.key));
   settings(main, app === 'damail' ? { DAMAIL_CHATGPT_PLAN: 'false', DAMAIL_LOCAL_AI_URL: 'http://127.0.0.1:18193/v1',
     DAMAIL_LOCAL_AI_MODEL: 'models/default' } : { DEFAULT_LLMS: 'openai-compatible:models/default',
