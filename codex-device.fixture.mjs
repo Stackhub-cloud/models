@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { createInterface } from 'node:readline';
+import { access, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 assert.equal(process.env.OPENAI_API_KEY, undefined);
 assert.equal(process.env.DATABASE_URL, undefined);
 assert.ok(process.argv.includes('shell_tool'));
-let connected = false, timer;
+const auth = join(process.env.CODEX_HOME, 'auth.json');
+let connected = await access(auth).then(() => true, () => false), timer;
 const write = value => process.stdout.write(JSON.stringify(value) + '\n');
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, error } = JSON.parse(line);
@@ -18,13 +21,14 @@ for await (const line of createInterface({ input: process.stdin })) {
       assert.equal(params.type, 'chatgptDeviceCode');
       reply({ type: 'chatgptDeviceCode', loginId: 'fixture-login', verificationUrl: 'https://auth.openai.com/codex/device',
         userCode: 'TEST-CODE' });
-      timer = setTimeout(() => {
+      timer = setTimeout(async () => {
+        await writeFile(auth, '{}', { mode: 0o600 });
         connected = true;
         write({ method: 'account/login/completed', params: { loginId: 'fixture-login', success: true } });
-      }, 4000);
+      }, process.argv.includes('fixture-local') ? 500 : 4000);
       break;
     case 'account/login/cancel': clearTimeout(timer); reply({}); break;
-    case 'account/logout': connected = false; reply({}); break;
+    case 'account/logout': await rm(auth, { force: true }); connected = false; reply({}); break;
     case 'model/list':
       assert.ok(connected);
       reply({ data: [{ model: 'chat-test', displayName: 'Demo model', hidden: false }, { model: 'internal', hidden: true }] });

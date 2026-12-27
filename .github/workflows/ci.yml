@@ -32,6 +32,6 @@ jobs:
           else
             node prepare.mjs --check
           fi
-      - run: node --test server.test.mjs webui-session.test.mjs chatgpt.test.mjs codex-device.test.mjs
+      - run: node --test server.test.mjs webui-session.test.mjs chatgpt.test.mjs codex-device.test.mjs local-connect.test.mjs
       - if: hashFiles('.stack') == ''
         run: sh smoke.sh

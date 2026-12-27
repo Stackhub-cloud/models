@@ -3,9 +3,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-const [destination, profile] = process.argv.slice(2);
-if (!destination || (profile && profile !== '--chatgpt-local')) {
-  throw new Error('Usage: node prepare-webui.mjs OUTPUT [--chatgpt-local]');
+const [destination, profile, imageOverride] = process.argv.slice(2);
+if (!destination || (profile && profile !== '--chatgpt-local') || (imageOverride && !profile)) {
+  throw new Error('Usage: node prepare-webui.mjs OUTPUT [--chatgpt-local [MODELS_IMAGE]]');
 }
 const output = resolve(destination);
 const local = profile === '--chatgpt-local';
@@ -16,6 +16,9 @@ const issuer = 'https://stackhub-oauth.onrender.com';
 const root = JSON.parse(await readFile(new URL('./.block', import.meta.url), 'utf8'));
 const template = root.type === 'service' ? root :
   JSON.parse(await readFile(new URL('./models/.block', import.meta.url), 'utf8'));
+const localImage = local ? imageOverride || (await readFile(new URL('./codex-image.txt', import.meta.url), 'utf8')).trim() : undefined;
+if (local && !/^[A-Za-z0-9_./-]+@sha256:[a-f0-9]{64}$/.test(localImage)) throw new Error('Pin the bundled Models image by digest.');
+const modelsImage = localImage || template.image.name;
 const webui = 'ghcr.io/open-webui/open-webui@sha256:3b7c536d0441ffe9fe38f214f371d294e62e67d1d3dd8fe85bfda2a6379cfbe4';
 const ollama = 'ollama/ollama@sha256:4dea9fb511947e24a84237bb636b0203abcb2ff0d3fbc7b4ff865deb91362131';
 const hash = image => createHash('md5').update('/' + image).digest('hex');
@@ -77,11 +80,18 @@ await save('.block', {
   }
 }
 :8787 {
-  @connect path /models/connect /models/disconnect /auth/callback
+  @connect path /models/connect /models/connect/*
   handle @connect {
     reverse_proxy 127.0.0.1:18191
   }
+  handle /_models/local-ready {
+    respond 404
+  }
   handle {
+    @home path /
+    forward_auth @home 127.0.0.1:18191 {
+      uri /_models/local-ready
+    }
     reverse_proxy 127.0.0.1:18192
   }
 }` : `{
@@ -110,9 +120,9 @@ await save('.block', {
 });
 
 const library = {};
-const entry = local ? 'chatgpt.mjs' : 'webui-session.mjs';
+const entry = local ? 'local-connect.mjs' : 'webui-session.mjs';
 const serve = local ? 'serveLocalModels' : 'serveWebUIModels';
-const files = ['server.mjs', entry, ...(!local ? ['codex-device.mjs'] : [])];
+const files = ['server.mjs', entry, 'codex-device.mjs'];
 for (const file of files) library[file] = await readFile(new URL(file, import.meta.url), 'utf8');
 const bundle = gzipSync(JSON.stringify(library)).toString('base64');
 const loader = `import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -124,7 +134,7 @@ for (const name of ${JSON.stringify(files)}) writeFileSync(folder + '/' + name, 
 const { ${serve} } = await import(pathToFileURL(folder + '/${entry}'));
 ${local ? 'await ' : ''}${serve}(process.env);`;
 await save('models/.block', {
-  ...base('service', '/models', template.image.name),
+  ...base('service', '/models', modelsImage),
   command: ['node'], args: ['--input-type=module', '-e', loader],
   env: [bind, ...env({ MODELS_PUBLIC_ORIGIN: publicOrigin,
     ...(!local && { MODELS_STACKHUB_ORIGIN: issuer, MODELS_STACKHUB_GATEWAY: '1', MODELS_CODEX_DEVICE: '1' }),
@@ -155,6 +165,6 @@ await save('webui/.block', {
   volumes: [volume(local ? 'models-local-webui' : 'models-webui-data', '/app/backend/data')],
 });
 await save('webui/models/.block', {
-  ...base('service', '/webui/models', template.image.name, 'models'),
+  ...base('service', '/webui/models', modelsImage, 'models'),
   link: 'models/models', endpoints: [port(8789, 18193)],
 });

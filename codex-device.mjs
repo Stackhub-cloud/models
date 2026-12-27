@@ -75,14 +75,14 @@ function openRpc(binary, args, home, cwd) {
   return rpc;
 }
 
-export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], fetcher = fetch }) {
+export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], fetcher = fetch, local = false }) {
   const home = join(directory, 'account');
   const cwd = join(directory, 'workspace');
   const packageDir = join(directory, 'runtime-' + version);
   const device = randomBytes(32).toString('base64url');
   let runtime, setup, currentGrant, relay, result, attempt, timer, cached, turn, activeCommand;
-  let connected = false, polling = false, shuttingDown = false;
-  const signInRequired = () => new ApiError(401, 'Connect ChatGPT in StackHub My Models.');
+  let connected = false, polling = false, shuttingDown = false, restoring, localBusy = false;
+  const signInRequired = () => new ApiError(401, local ? 'Connect ChatGPT at /models/connect.' : 'Connect ChatGPT in StackHub My Models.');
 
   async function executable() {
     if (binary) return binary;
@@ -104,7 +104,7 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
         await mkdir(home, { recursive: true, mode: 0o700 });
         await mkdir(cwd, { recursive: true, mode: 0o700 });
         const command = await executable();
-        if (shuttingDown || !currentGrant) throw new Error('Deployment session ended.');
+        if (shuttingDown || (!local && !currentGrant)) throw new Error('Deployment session ended.');
         const rpc = openRpc(command, binaryArgs, home, cwd);
         runtime = rpc;
         rpc.onStop = () => {
@@ -211,7 +211,7 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
   }
 
   function attach(grant) {
-    if (!grant || shuttingDown) return;
+    if (local || !grant || shuttingDown) return;
     currentGrant = grant;
     if (!relay) {
       relay = setInterval(() => { void poll(); }, 2500);
@@ -235,7 +235,38 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
     connected = false;
   }
 
+  function restoreLocal() {
+    if (!local) return;
+    if (!restoring) {
+      // Codex owns the credential file; Models only checks whether it exists.
+      restoring = access(join(home, 'auth.json')).then(() => readAccount()).catch(() => {});
+    }
+    return restoring;
+  }
+
+  async function localStatus() {
+    if (!local) throw new Error('Local ChatGPT controls are disabled.');
+    await restoreLocal();
+    return { connected, status: result?.status ?? 'idle', ...(result?.status === 'pending' && {
+      userCode: result.code, verificationUrl,
+    }) };
+  }
+
+  async function localAction(action) {
+    if (!local || !['start', 'cancel', 'disconnect'].includes(action)) throw new Error('Unsupported local ChatGPT action.');
+    if (localBusy || turn || (attempt && action === 'start')) throw new ApiError(409, 'Another ChatGPT operation is in progress.');
+    localBusy = true;
+    try {
+      await restoreLocal();
+      activeCommand = randomUUID();
+      result = { id: activeCommand, status: 'starting' };
+      await perform({ id: activeCommand, action });
+      return localStatus();
+    } finally { localBusy = false; }
+  }
+
   async function catalog() {
+    await restoreLocal();
     if (!connected) return [];
     if (cached?.expires > Date.now()) return cached.models;
     const rpc = await getRuntime();
@@ -253,8 +284,9 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
   }
 
   async function complete(body, model, res, signal) {
+    await restoreLocal();
     if (!connected) throw signInRequired();
-    if (turn || attempt) throw new ApiError(429, 'Another ChatGPT operation is running.');
+    if (turn || attempt || localBusy) throw new ApiError(429, 'Another ChatGPT operation is running.');
     if (!Array.isArray(body.messages) || !body.messages.length || body.tools?.length ||
         body.messages.some(message => !['user', 'assistant', 'system', 'developer'].includes(message?.role) ||
           (typeof message.content !== 'string' && !(Array.isArray(message.content) &&
@@ -262,9 +294,9 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
       throw new ApiError(400, 'Use text chat without tools for a ChatGPT plan model.');
     }
     if (!(await catalog()).some(entry => entry.id === 'chatgpt/' + model)) throw new ApiError(404, 'ChatGPT model is unavailable.');
-    if (turn || attempt) throw new ApiError(429, 'Another ChatGPT operation is running.');
+    if (turn || attempt || localBusy) throw new ApiError(429, 'Another ChatGPT operation is running.');
     const rpc = await getRuntime();
-    if (turn || attempt) throw new ApiError(429, 'Another ChatGPT operation is running.');
+    if (turn || attempt || localBusy) throw new ApiError(429, 'Another ChatGPT operation is running.');
     let threadId, turnId, content = '';
     let resolve, reject;
     const finished = new Promise((yes, no) => { resolve = yes; reject = no; });
@@ -319,5 +351,5 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
     }
   }
 
-  return { attach, detach, catalog, complete, shutdown() { shuttingDown = true; detach(); } };
+  return { attach, detach, catalog, complete, localAction, localStatus, shutdown() { shuttingDown = true; detach(); } };
 }
