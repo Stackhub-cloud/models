@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { createLocalConnect } from './local-connect.mjs';
 import { modelPreferences } from './model-preferences.mjs';
 import { createModelsService } from './server.mjs';
-import { edgeHost, modelConnections } from './provider-connections.mjs';
+import { edgeHost, modelConnections, requestModelEndpoint } from './provider-connections.mjs';
 
 test('connects providers locally, merges their catalog, chooses a default and can continue without one', async t => {
   const root = await mkdtemp(join(tmpdir(), 'models-providers-'));
@@ -94,4 +94,22 @@ test('connects providers locally, merges their catalog, chooses a default and ca
   assert.equal((await visit('/_models/local-ready')).status, 204);
   assert.ok(!(await (await fetch(base + '/models')).json()).data.some(item => item.id === 'models/default'));
   assert.ok(calls.some(([id, path]) => id === 'anthropic' && path === '/v1/messages'));
+});
+
+test('uses the older Sandbox alias only on edge DNS failure and preserves the requested Host', async () => {
+  const url = `http://${edgeHost}:11434/v1/models`;
+  const calls = [];
+  const options = { redirect: 'error', headers: {} };
+  assert.equal((await requestModelEndpoint(async (target, init) => {
+    calls.push(target.hostname);
+    if (calls.length === 1) throw new TypeError('DNS unavailable', { cause: { code: 'ENOTFOUND' } });
+    assert.equal(init.headers.Host, `${edgeHost}:11434`);
+    assert.equal(init.headers.Authorization, undefined);
+    return new Response('{}');
+  }, url, options)).status, 200);
+  assert.deepEqual(calls, [edgeHost, 'com.microstacks.edge.local']);
+  await assert.rejects(requestModelEndpoint(async target => {
+    assert.equal(target.hostname, edgeHost);
+    throw new TypeError('Refused', { cause: { code: 'ECONNREFUSED' } });
+  }, url, options), /Refused/);
 });
