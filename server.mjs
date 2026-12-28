@@ -303,8 +303,10 @@ export function createModelsService({ stackHubOrigin, stackHubGateway = false, o
           if (!ollama) throw error;
           return [];
         }) : [];
-        const connected = modelConnections ? (await modelConnections.snapshot()).flatMap(connection => connection.models) : [];
-        const data = [...local, ...cloud, ...plan, ...connected].filter(({ id }) => !seen.has(id) && seen.add(id));
+        const connected = modelConnections ? await modelConnections.snapshot() : [];
+        const edge = connected.find(connection => connection.id === 'edge')?.models ?? [];
+        const hosted = connected.filter(connection => connection.id !== 'edge').flatMap(connection => connection.models);
+        const data = [...edge, ...local, ...cloud, ...plan, ...hosted].filter(({ id }) => !seen.has(id) && seen.add(id));
         const preferred = preferences && await preferences.read();
         const selected = preferred && data.find(item => item.id === preferred);
         if (selected) data.unshift({ ...selected, id: defaultModelId, name: 'Default: ' + (selected.name || selected.id) });

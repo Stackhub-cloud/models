@@ -119,13 +119,14 @@ Google Gemini use their own API keys. Existing OpenAI API connections still
 work and can be disconnected. Credentials stay on the deployment's Models
 volume and calls go directly to the provider.
 **Local models** reads the Mac's OpenAI-compatible server at
-`http://host.edge.microstacks.local:11434/v1` by default. The Local models
-option and its catalog appear only while Models can reach the host API.
+`http://host.edge.microstacks.local:11434/v1` by default and lists its models
+automatically at the top while the host API is reachable.
 Older releases fall back to
 `com.microstacks.edge.local` only when the usual name fails to resolve.
 No cloud key is sent to the host.
 The setup page keeps your saved model selected when it is available. Otherwise
-it preselects a recommended or available model. Select **Continue** to save the
+it preselects the first local model, or a recommended hosted model when no
+local models are available. Select **Continue** to save the
 choice. If the list is empty, choose **Continue without a model**.
 Open WebUI selects `models/default`; the Models block resolves this ID to
 your saved choice. You can change the choice from `/models/connect`

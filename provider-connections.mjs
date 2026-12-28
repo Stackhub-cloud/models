@@ -9,20 +9,20 @@ export const providerBases = { openai: 'https://api.openai.com/v1', anthropic: '
   gemini: 'https://generativelanguage.googleapis.com/v1beta/openai' };
 export const edgeHost = 'host.edge.microstacks.local';
 const legacyEdgeHost = 'com.microstacks.edge.local';
-const defaultEdgePort = 11434;
+const defaultEdge = { port: 11434 };
 const ids = new Set(Object.keys(providerNames));
 const keyFormat = /^[\x21-\x7e]{1,1024}$/;
 const validPort = port => Number.isInteger(port) && port > 0 && port <= 65535;
 const textModel = (provider, id) => typeof id === 'string' && id.length <= 200 &&
   /^[A-Za-z0-9_.:-]+(?:\/[A-Za-z0-9_.:-]+)*$/.test(id) &&
-  (provider === 'edge' || !/(?:^|[-/])(?:embed(?:ding)?|whisper|tts|audio|image|realtime|moderation|transcrib\w*)(?:[-/:]|$)/i.test(id)) &&
+  !/(?:^|[-/])(?:embed(?:ding)?|whisper|tts|audio|image|realtime|moderation|transcrib\w*)(?:[-/:]|$)/i.test(id) &&
   (provider !== 'openai' || !/^(?:dall-e|babbage|davinci|sora|text-)/.test(id));
 
 function config(provider, values, stored = false) {
   if (!ids.has(provider)) throw new ApiError(404, 'Unknown model connection.');
   const key = typeof values?.key === 'string' ? values.key.trim() : '';
   if (provider === 'edge') {
-    const raw = String(values?.port ?? (stored ? '' : defaultEdgePort));
+    const raw = String(values?.port ?? (stored ? '' : defaultEdge.port));
     if (!/^\d{1,5}$/.test(raw) || !validPort(Number(raw))) throw new ApiError(400, 'Enter a valid local server port.');
     return { port: Number(raw) }; // Never send a cloud credential to the host endpoint.
   }
@@ -155,18 +155,20 @@ export function modelConnections(file, { fetcher = fetch, allowEdge = true } = {
       if (!ids.has(provider)) throw new ApiError(404, 'Unknown model connection.');
       await update(provider);
     },
-    async snapshot({ discoverEdge = false } = {}) {
+    async snapshot() {
       const records = await read();
+      if (allowEdge) records.edge ??= defaultEdge;
       const checks = Object.entries(records).map(([id, record]) => connectionStatus(id, record));
-      if (allowEdge && discoverEdge && !records.edge) {
-        checks.push(connectionStatus('edge', { port: defaultEdgePort }).then(status =>
-          status.offline ? null : { ...status, models: [], availableOnly: true }));
-      }
-      return (await Promise.all(checks)).filter(status => status && (status.id !== 'edge' || !status.offline));
+      return (await Promise.all(checks)).filter(status => status.id !== 'edge' || status.models.length);
+    },
+    async hasEdgeModel(model) {
+      if (!allowEdge) return false;
+      const { models } = await connectionStatus('edge', (await read()).edge ?? defaultEdge);
+      return models.some(item => item.id === model);
     },
     async endpoint(provider) {
-      if (!ids.has(provider)) return;
-      const record = (await read())[provider];
+      if (!enabled(provider)) return;
+      const record = (await read())[provider] ?? (provider === 'edge' ? defaultEdge : undefined);
       if (record) return target(provider, record);
     },
     request(fetcher, url, options) { return requestModelEndpoint(fetcher, url, options); },

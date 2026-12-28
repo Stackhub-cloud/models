@@ -41,6 +41,7 @@ export function createLocalConnect({ origin, chatgpt, owner, preferences, listMo
     const [provider] = selected.split('/');
     if (provider === 'chatgpt') return (await chatgpt.localStatus()).connected;
     if (provider === 'ollama') return true;
+    if (provider === 'edge') return Boolean(await connections?.hasEdgeModel(selected));
     return Boolean(await connections?.endpoint(provider));
   }
   return createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (req, res) => {
@@ -60,10 +61,15 @@ export function createLocalConnect({ origin, chatgpt, owner, preferences, listMo
     async function page(status, note = '', httpStatus = 200) {
       const nonce = token();
       const [available, providers, selected] = await Promise.all([preferences ? listModels().catch(() => []) : [],
-        connections?.snapshot({ discoverEdge: true }).catch(() => []) ?? [], preferences?.read().catch(() => undefined)]);
+        connections?.snapshot().catch(() => []) ?? [], preferences?.read().catch(() => undefined)]);
       const choices = [...new Map([...available, ...providers.flatMap(item => item.models)].map(item => [item.id, item])).values()];
+      const localRank = ({ id }) => id.startsWith('edge/') ? 0 : id.startsWith('ollama/') ? 1 : 2;
+      choices.sort((a, b) => localRank(a) - localRank(b));
+      const first = choices[0];
+      const saved = choices.find(item => item.id === selected);
       return send(httpStatus, setupPage({ nonce, connect, finish, status, note, choices, connections: providers,
-        selected: suggestedDefault(choices, selected), verification, preferences: Boolean(preferences) }), {
+        selected: saved?.id ?? (first && localRank(first) < 2 ? first.id : suggestedDefault(choices)),
+        verification, preferences: Boolean(preferences) }), {
         'Content-Type': 'text/html; charset=utf-8',
         // no-referrer makes a browser's form POST send Origin: null.
         'Referrer-Policy': 'same-origin',

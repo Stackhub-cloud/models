@@ -61,6 +61,7 @@ test('checks app credentials and the live StackHub identity before opening a pri
   }
   assert.equal((await call('B', {}, 'gemini/gemini-A')).status, 404);
   assert.equal((await call('A', {}, 'gemini/gemini-B')).status, 404);
+  assert.equal((await call('A', {}, 'edge/local')).status, 404);
   assert.deepEqual(upstream, []);
   assert.equal((await call('B', {}, 'gemini/gemini-B')).status, 200);
   assert.equal((await call('A', {}, 'gemini/gemini-A')).status, 200);

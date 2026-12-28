@@ -10,13 +10,14 @@ import { modelPreferences } from './model-preferences.mjs';
 import { createModelsService } from './server.mjs';
 import { edgeHost, modelConnections, requestModelEndpoint } from './provider-connections.mjs';
 
-test('connects providers locally, merges their catalog, chooses a default and can continue without one', async t => {
+test('auto-discovers local models, keeps explicit defaults, and routes chats without a link step', async t => {
   const root = await mkdtemp(join(tmpdir(), 'models-providers-'));
   const path = join(root, 'connections.json');
   const preferences = modelPreferences(join(root, 'default'));
   const calls = [];
   const key = 'fixture-secret-not-for-browser';
   let edgeReachable = false;
+  let stackOllama = false;
   const endpoints = {
     'api.openai.com': ['openai', 'gpt-test'], 'api.anthropic.com': ['anthropic', 'claude-test'],
     'generativelanguage.googleapis.com': ['gemini', 'gemini-test'], [edgeHost]: ['edge', 'local/test'],
@@ -34,14 +35,15 @@ test('connects providers locally, merges their catalog, chooses a default and ca
       assert.equal(options.headers['anthropic-version'], '2023-06-01');
     } else assert.equal(options.headers.Authorization, 'Bearer ' + key);
     calls.push([provider, url.pathname]);
-    if (url.pathname.endsWith('/models')) return Response.json({ data: [{ id: model, display_name: `${provider} display` }, { id: 'embedding-test' }] });
+    if (url.pathname.endsWith('/models')) return Response.json({ data: [{ id: 'embedding-test' }, { id: model, display_name: `${provider} display` }] });
     assert.equal(JSON.parse(options.body).model, model);
     return provider === 'anthropic' ? Response.json({ content: [{ type: 'text', text: 'Hello' }], stop_reason: 'end_turn' }) : Response.json({ response: 'Hello' });
   };
   const connections = modelConnections(path, { fetcher });
   const chatgpt = { localStatus: async () => ({ connected: false, status: 'idle' }), catalog: async () => [] };
   const origin = 'http://127.0.0.1:19474';
-  const page = createLocalConnect({ origin, chatgpt, preferences, connections }).listen(0, '127.0.0.1');
+  const page = createLocalConnect({ origin, chatgpt, preferences, connections,
+    listModels: async () => stackOllama ? [{ id: 'ollama/stack-test' }] : [] }).listen(0, '127.0.0.1');
   const api = createModelsService({ preferences, modelConnections: connections, fetcher, acceptShortDefault: true }).listen(0, '127.0.0.1');
   await Promise.all([once(page, 'listening'), once(api, 'listening')]);
   t.after(async () => {
@@ -72,10 +74,22 @@ test('connects providers locally, merges their catalog, chooses a default and ca
   assert.match(initial, /Continue without a model/);
   assert.doesNotMatch(initial, /Connect local models|Local models|edge\/local\/test|provider\/openai|OpenAI API key/);
   edgeReachable = true;
+  stackOllama = true;
   const reachable = await (await visit(flow)).text();
-  assert.match(reachable, /Connect local models/);
-  assert.match(reachable, /Continue without a model/, 'an available but unconnected server does not provide models');
-  assert.doesNotMatch(reachable, /edge\/local\/test/, 'the user has not connected the available server yet');
+  assert.match(reachable, /value="edge\/local\/test" checked/);
+  assert.match(reachable, /value="ollama\/stack-test"/);
+  assert.ok(reachable.indexOf('edge/local/test') < reachable.indexOf('ollama/stack-test'));
+  assert.ok(reachable.indexOf('ollama/stack-test') < reachable.indexOf('Continue with ChatGPT'));
+  assert.doesNotMatch(reachable, /Connect local models|provider\/edge|Continue without a model|embedding-test/);
+  const base = `http://127.0.0.1:${api.address().port}/v1`;
+  const list = async () => (await (await fetch(base + '/models')).json()).data;
+  const chat = model => fetch(base + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Hello' }] }) });
+  assert.deepEqual((await list()).map(item => item.id), ['edge/local/test']);
+  assert.equal((await visit(flow + '/default', { model: 'edge/local/test' })).status, 303);
+  assert.equal((await visit('/_models/local-ready')).status, 204);
+  assert.equal((await chat('models/default')).status, 200);
+  await assert.rejects(stat(path), { code: 'ENOENT' }, 'auto-discovery does not create a provider connection');
   assert.equal((await visit(flow + '/provider/openai', { key }, 'https://outside.test')).status, 403);
   assert.equal((await visit(flow + '/provider/openai', { key })).status, 404);
   assert.equal((await visit(flow + '/provider/edge', { port: 'http://bad.test' })).status, 400);
@@ -97,28 +111,28 @@ test('connects providers locally, merges their catalog, chooses a default and ca
   assert.equal((await stat(path)).mode & 0o777, 0o600);
   assert.ok(JSON.parse(await readFile(path, 'utf8')).openai);
 
-  const base = `http://127.0.0.1:${api.address().port}/v1`;
   for (const [id, model] of Object.values(endpoints)) {
     assert.equal((await visit(flow + '/default', { model: `${id}/${model}` })).status, 303);
     assert.equal((await visit('/_models/local-ready')).status, 204);
-    assert.ok((await (await visit(flow)).text()).includes(`value="${id}/${model}" checked required`));
-    const catalog = (await (await fetch(base + '/models')).json()).data;
+    const catalog = await list();
     assert.equal(catalog[0].id, 'models/default');
     assert.equal(catalog[0].owned_by, id);
-    const result = await fetch(base + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: id === 'openai' ? 'default' : 'models/default', messages: [{ role: 'user', content: 'Hello' }] }) });
-    assert.equal(result.status, 200);
+    assert.equal(catalog[1].id, 'edge/local/test');
+    assert.ok((await (await visit(flow)).text()).includes(`value="${id}/${model}" checked`));
+    assert.equal((await chat(id === 'openai' ? 'default' : 'models/default')).status, 200);
   }
   edgeReachable = false;
   const lost = await (await visit(flow)).text();
   assert.doesNotMatch(lost, /Connect local models|Local models|edge\/local\/test/);
-  assert.ok(!(await (await fetch(base + '/models')).json()).data.some(item => item.id.startsWith('edge/')));
+  assert.match(lost, /value="ollama\/stack-test" checked/);
+  assert.ok(!(await list()).some(item => item.id.startsWith('edge/')));
+  assert.equal((await visit('/_models/local-ready')).status, 303);
   await visit(flow + '/provider/edge/disconnect', {});
   assert.equal((await visit('/_models/local-ready')).status, 303);
   assert.equal((await visit(flow + '/skip', {})).status, 303);
   assert.equal(await preferences.read(), undefined);
   assert.equal((await visit('/_models/local-ready')).status, 204);
-  assert.ok(!(await (await fetch(base + '/models')).json()).data.some(item => item.id === 'models/default'));
+  assert.ok(!(await list()).some(item => item.id === 'models/default'));
   assert.ok(calls.some(([id, path]) => id === 'anthropic' && path === '/v1/messages'));
 });
 

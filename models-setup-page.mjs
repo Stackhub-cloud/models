@@ -1,4 +1,4 @@
-import { providerNames, edgeHost } from './provider-connections.mjs';
+import { providerNames } from './provider-connections.mjs';
 
 const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const css = `:root{color-scheme:light dark;font:16px system-ui,sans-serif;--canvas:#ececec;--surface:#fafafa;--line:#d0d0d0;
@@ -7,7 +7,7 @@ const css = `:root{color-scheme:light dark;font:16px system-ui,sans-serif;--canv
 .wrap{width:min(100%,740px);margin:auto}.brand{font-weight:700;font-size:1rem;margin:0 0 14px}
 main{border:1px solid var(--line);background:var(--surface);border-radius:8px;box-shadow:0 2px 8px #0001;overflow:hidden}
 header{padding:22px 26px;border-bottom:1px solid var(--line);background:var(--panel)}h1{font-size:1.625rem;line-height:1.2;margin:0}
-section,fieldset{min-width:0;margin:0;padding:22px 26px;border:0}h2{font-size:1.125rem;line-height:1.35;margin:0 0 12px}.connections{border-bottom:1px solid var(--line)}
+section,fieldset{min-width:0;margin:0;padding:22px 26px;border:0}h2{font-size:1.125rem;line-height:1.35;margin:0 0 12px}.connections,.model-picker{border-bottom:1px solid var(--line)}
 .provider{padding:14px 0;border-top:1px solid var(--line)}.provider:last-child{padding-bottom:0}.row,.actions,.device{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .row{justify-content:space-between}.identity{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}.identity b{font-size:1.0625rem;line-height:1.3}.status,.note,small{font-size:.9375rem;line-height:1.45;color:var(--muted)}
 .ok{color:var(--ok);font-weight:650}.note{margin:.75rem 0 0}.error{margin:12px 26px 0;padding:.7rem .85rem;border:1px solid var(--line);border-radius:6px}
@@ -36,17 +36,14 @@ export function setupPage({ nonce, connect, finish, status, connections, choices
   const names = { ...providerNames, chatgpt: 'ChatGPT', ollama: 'Stack Ollama' };
   const counts = id => choices.filter(item => item.id.startsWith(id + '/')).length;
   const count = id => `${counts(id)} ${counts(id) === 1 ? 'model' : 'models'}`;
-  const apiFields = (id, port) => `<form class="fields" method="post" action="${connect}/provider/${id}">${id === 'edge' ?
-    `<label>Port on ${edgeHost}<input name="port" type="number" min="1" max="65535" value="${port ?? 11434}" required></label>` :
-    '<label>API key<input name="key" type="password" maxlength="1024" required autocomplete="off"></label>'}<button class="primary">Connect</button></form>`;
+  const apiFields = id => `<form class="fields" method="post" action="${connect}/provider/${id}">
+<label>API key<input name="key" type="password" maxlength="1024" required autocomplete="off"></label><button class="primary">Connect</button></form>`;
   const provider = (id, name) => {
     const current = active.get(id);
-    if (id === 'edge' && (!current || current.offline)) return '';
-    const connected = current && !current.availableOnly;
-    return `<div class="provider row"><div class="identity"><b>${name}</b><span class="status${connected && !current.offline ? ' ok' : ''}">${connected ?
-      current.offline ? 'Unavailable' : 'Connected &middot; ' + count(id) : current?.availableOnly ? 'Available' : 'Not connected'}</span></div>
-<details><summary>${connected ? 'Manage' : 'Connect ' + (id === 'edge' ? 'local models' : name)}</summary>${apiFields(id, current?.port)}
-${connected ? `<div class="manage">${form('provider/' + id + '/disconnect', 'Disconnect')}</div>` : ''}</details></div>`;
+    return `<div class="provider row"><div class="identity"><b>${name}</b><span class="status${current && !current.offline ? ' ok' : ''}">${current ?
+      current.offline ? 'Unavailable' : 'Connected &middot; ' + count(id) : 'Not connected'}</span></div>
+<details><summary>${current ? 'Manage' : 'Connect ' + name}</summary>${apiFields(id)}
+${current ? `<div class="manage">${form('provider/' + id + '/disconnect', 'Disconnect')}</div>` : ''}</details></div>`;
   };
   const openai = active.get('openai');
   const connected = counts('chatgpt') ? 'Connected &middot; ' + count('chatgpt') : 'Connected';
@@ -59,6 +56,8 @@ ${connected ? `<div class="manage">${form('provider/' + id + '/disconnect', 'Dis
     directConnection ? `<a class="action primary" href="${finish}">Continue</a>` : form('skip', 'Continue without a model', 'primary');
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Models | StackHub</title><style>${css}</style><body><div class="wrap"><div class="brand">StackHub</div><main><header><h1>Models</h1></header>
+${prompt ? `<p role="status" class="note error">${escape(prompt)}</p>` : ''}
+${hasChoices ? `<section class="model-picker" aria-labelledby="default-model"><h2 id="default-model">Default model</h2>${choose}</section>` : ''}
 <section class="connections" aria-labelledby="connections"><h2 id="connections">Connections</h2>
 <div class="provider"><div class="row"><div class="identity"><b>ChatGPT</b><span class="status${status.connected ? ' ok' : ''}">${connectionState}</span></div>
 ${status.connected ? form('disconnect', 'Disconnect ChatGPT') : pending || busy ? '' : form('start', 'Continue with ChatGPT', 'primary')}</div>
@@ -67,10 +66,8 @@ ${pending ? `<div class="device"><code id="code">${escape(status.userCode)}</cod
 <p class="note" role="status">Waiting for approval</p>` : ''}</div>
 ${openai ? `<div class="provider row"><div class="identity"><b>Existing OpenAI connection</b><span class="status${openai.offline ? '' : ' ok'}">${openai.offline ? 'Unavailable' : 'Connected &middot; ' + count('openai')}</span></div>
 ${form('provider/openai/disconnect', 'Disconnect')}</div>` : ''}
-${preferences ? provider('anthropic', 'Anthropic') + provider('gemini', 'Google Gemini') + provider('edge', 'Local models') : ''}
-${counts('ollama') ? `<div class="provider row"><div class="identity"><b>Stack Ollama</b><span class="status ok">Connected &middot; ${count('ollama')}</span></div></div>` : ''}</section>
-${prompt ? `<p role="status" class="note error">${escape(prompt)}</p>` : ''}
-<section aria-labelledby="default-model"><h2 id="default-model">Default model</h2>${choose}
+${preferences ? provider('anthropic', 'Anthropic') + provider('gemini', 'Google Gemini') : ''}</section>
+<section aria-label="Continue">${hasChoices ? '' : choose}
 <div class="actions">${continueAction}</div></section></main></div>
 ${pending ? `<script nonce="${nonce}">
 const copy = document.querySelector('#copy');
