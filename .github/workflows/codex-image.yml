@@ -67,9 +67,11 @@ jobs:
           fi
           printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
           docker buildx imagetools create --tag "$IMAGE:$TAG" "$IMAGE:$TAG-amd64" "$IMAGE:$TAG-arm64"
-          docker buildx imagetools inspect --raw "$IMAGE:$TAG" | jq -e '
+          index="$RUNNER_TEMP/models-codex-index.json"
+          docker buildx imagetools inspect --raw "$IMAGE:$TAG" > "$index"
+          jq -e '
             [.manifests[] | select(.platform.os == "linux") | .platform.architecture]
             | unique | sort == ["amd64", "arm64"]
-          ' > /dev/null
-          digest=$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{.Manifest.Digest}}')
-          printf 'Verified image: `%s@%s`\n' "$IMAGE" "$digest" | tee -a "$GITHUB_STEP_SUMMARY"
+          ' "$index" > /dev/null
+          digest=$(sha256sum "$index" | cut -d ' ' -f1)
+          printf 'Verified image: `%s@sha256:%s`\n' "$IMAGE" "$digest" | tee -a "$GITHUB_STEP_SUMMARY"
