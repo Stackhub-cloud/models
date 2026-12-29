@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  IMAGE: microstacks/models-codex
+  IMAGE: microstacks/models
   TAG: run-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
