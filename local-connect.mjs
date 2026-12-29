@@ -24,7 +24,7 @@ async function fields(req) {
 }
 
 export function createLocalConnect({ origin, chatgpt, owner, preferences, listModels = () => chatgpt.catalog(), connections, mail = false,
-  connect = '/models/connect' }) {
+  connect = '/models/connect', onboarding }) {
   if (!/^\/[a-z0-9-]+(?:\/[a-z0-9-]+)*$/.test(connect)) throw new Error('Invalid Models setup path.');
   const site = new URL(origin);
   if (site.origin !== origin || (owner ? site.protocol !== 'https:' :
@@ -64,7 +64,8 @@ export function createLocalConnect({ origin, chatgpt, owner, preferences, listMo
         connections?.snapshot({ discoverEdge: true }).catch(() => []) ?? [], preferences?.read().catch(() => undefined)]);
       const choices = [...available, ...providers.flatMap(item => item.models)];
       return send(httpStatus, setupPage({ nonce, connect, finish, status, note, choices, connections: providers,
-        selected, verification, preferences: Boolean(preferences), mail }), {
+        selected, verification, preferences: Boolean(preferences), mail, allowSkip: !onboarding,
+        localReady: Boolean(await onboarding?.localReady()) }), {
         'Content-Type': 'text/html; charset=utf-8',
         // no-referrer makes a browser's form POST send Origin: null.
         'Referrer-Policy': 'same-origin',
@@ -89,6 +90,10 @@ export function createLocalConnect({ origin, chatgpt, owner, preferences, listMo
         if (access !== 204) return send(access);
       }
       if (req.method === 'GET') {
+        if (onboarding && path === connect + '/ready') {
+          if ((await chatgpt.localStatus()).connected || await onboarding.localReady()) return send(204);
+          return redirect(connect);
+        }
         if (path === '/_models/local-ready') {
           if (await ready(readCookie(skipName) === '1')) return send(204);
           return owner && !navigation ? send(409) : redirect(owner ? connect + '?handoff=1' : connect);
@@ -104,7 +109,7 @@ export function createLocalConnect({ origin, chatgpt, owner, preferences, listMo
           return send(200, JSON.stringify({ connected, status }), { 'Content-Type': 'application/json' });
         }
       } else if (path === connect + '/skip') {
-        if (!browser) return send(403);
+        if (onboarding || !browser) return send(403);
         await preferences?.skip();
         return redirect(finish, [protectedCookie(skipName, '1', 30 * 86400)]);
       } else if (path === connect + '/default' && preferences) {

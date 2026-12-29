@@ -25,7 +25,8 @@ gap:9px;align-items:center;padding:8px 11px;cursor:pointer;font-size:.86rem}.mod
 @media(prefers-color-scheme:dark){:root{--canvas:#111;--surface:#191919;--line:#383838;--panel:#242424;--text:#eee;
 --muted:#bcbcbc;--focus:#80aaff;--ok:#77d6a6;--button:#252525}}`;
 
-export function setupPage({ nonce, connect, finish, status, connections, choices, selected, note, preferences, mail, verification }) {
+export function setupPage({ nonce, connect, finish, status, connections, choices, selected, note, preferences, mail, verification,
+  allowSkip = true, localReady = false }) {
   const pending = status.status === 'pending' && Boolean(status.userCode);
   const busy = ['busy', 'starting'].includes(status.status);
   const form = (action, label, klass = '') => `<form method="post" action="${connect}/${action}"><button class="${klass}">${label}</button></form>`;
@@ -50,7 +51,7 @@ ${connected ? `<div class="manage">${form('provider/' + id + '/disconnect', 'Dis
   const connectionState = pending ? 'Awaiting approval' : busy ? 'Connection in progress' : status.connected ? 'ChatGPT connected' : 'Not connected';
   const openaiState = openai ? `${status.connected ? 'ChatGPT &middot; ' : ''}${openai.offline ? 'API unavailable' : 'API connected'}` : connectionState;
   const choose = preferences && choices.length ? `<div class="models">${choices.map(item => `<label class="model"><input form="model-default" type="radio" name="model" value="${escape(item.id)}"${item.id === selected ? ' checked' : ''} required><span>${escape(item.name || item.id)}</span><small>${escape(names[item.id.split('/')[0]] ?? 'Model')}</small></label>`).join('')}</div>` :
-    '<p class="note">No models connected.</p>';
+    localReady ? '<p class="note">Local models are available.</p>' : '<p class="note">No models connected.</p>';
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Models | StackHub</title><style>${css}</style><body><div class="wrap"><div class="brand">StackHub</div><main><header><h1>Models</h1></header>
 <section class="connections" aria-labelledby="connections"><h2 id="connections">Connections</h2>
@@ -68,8 +69,8 @@ ${prompt ? `<p role="status" class="note error">${escape(prompt)}</p>` : ''}
 <section aria-labelledby="default-model"><h2 id="default-model">Default model</h2>${choose}
 ${mail && choices.length ? '<p class="note">Mail AI features can send email content to the selected provider.</p>' : ''}
 <div class="actions">${preferences && choices.length ? `<form id="model-default" method="post" action="${connect}/default"><button class="primary">Continue</button></form>` :
-  !preferences && status.connected ? `<a class="action primary" href="${finish}">Continue</a>` : ''}
-${form('skip', 'Continue without a model', choices.length ? 'secondary' : 'primary')}</div></section></main></div>
+  !preferences && (status.connected || localReady) ? `<a class="action primary" href="${finish}">Continue</a>` : ''}
+${allowSkip ? form('skip', 'Continue without a model', choices.length ? 'secondary' : 'primary') : ''}</div></section></main></div>
 ${pending ? `<script nonce="${nonce}">
 const copy = document.querySelector('#copy');
 copy.onclick = () => navigator.clipboard.writeText(document.querySelector('#code').textContent).then(() => { copy.textContent = 'Copied'; }).catch(() => {});
