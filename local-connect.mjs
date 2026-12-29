@@ -6,7 +6,6 @@ import { modelPreferences } from './model-preferences.mjs';
 import { modelConnections } from './provider-connections.mjs';
 import { setupPage } from './models-setup-page.mjs';
 
-const connect = '/models/connect';
 const verification = 'https://auth.openai.com/codex/device';
 const browserName = 'models_codex_browser';
 const skipName = 'models_codex_skip';
@@ -24,11 +23,13 @@ async function fields(req) {
   return name => params.getAll(name).length === 1 ? params.get(name) : undefined;
 }
 
-export function createLocalConnect({ origin, chatgpt, owner, preferences, listModels = () => chatgpt.catalog(), connections, mail = false }) {
+export function createLocalConnect({ origin, chatgpt, owner, preferences, listModels = () => chatgpt.catalog(), connections, mail = false,
+  connect = '/models/connect' }) {
+  if (!/^\/[a-z0-9-]+(?:\/[a-z0-9-]+)*$/.test(connect)) throw new Error('Invalid Models setup path.');
   const site = new URL(origin);
   if (site.origin !== origin || (owner ? site.protocol !== 'https:' :
-    site.protocol !== 'http:' || site.hostname !== '127.0.0.1' || !site.port)) {
-    throw new Error('Use an exact HTTPS SSO origin or HTTP 127.0.0.1 with a port for standalone ChatGPT.');
+    site.protocol !== 'http:' || site.hostname !== '127.0.0.1')) {
+    throw new Error('Use an exact HTTPS SSO origin or HTTP 127.0.0.1 for standalone ChatGPT.');
   }
   const finish = owner ? '/login/complete' : '/';
   const protectedCookie = (name, value, age) => cookie(name, value, age) + (owner ? '; Secure' : '');

@@ -187,7 +187,7 @@ async function claudeStream(source, res, base, includeUsage) {
 }
 
 export function createModelsService({ stackHubOrigin, stackHubGateway = false, ollama = false, allowOllamaPull = false,
-  fetcher = fetch, browserGrant, chatgpt, authorize, preferences, modelConnections, acceptShortDefault = false }) {
+  fetcher = fetch, browserGrant, chatgpt, authorize, preferences, modelConnections, acceptShortDefault = false, toolClient }) {
   const origin = stackHubOrigin ? new URL(stackHubOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== stackHubOrigin)) {
     throw new Error('Configure an exact HTTPS StackHub origin.');
@@ -324,7 +324,7 @@ export function createModelsService({ stackHubOrigin, stackHubGateway = false, o
         if (responses) throw unsupported('Use /v1/chat/completions for ChatGPT plan models.');
         const cloud = stackHubGateway && grant.test(authorization ?? '') &&
           (await broker('catalog', authorization, {}, signal)).hostedChatGPT;
-        if (!cloud) return await chatgpt.complete(body, model, res, signal);
+        if (!cloud) return await chatgpt.complete(body, model, res, signal, toolClient?.(req));
       }
       const local = provider === 'ollama' && ollama;
       const connected = await modelConnections?.endpoint(provider);

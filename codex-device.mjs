@@ -5,6 +5,7 @@ import { access, mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { ApiError } from './server.mjs';
+import { codexTools, createToolTurn } from './codex-tools.mjs';
 
 const version = '0.180.0';
 const verificationUrl = 'https://auth.openai.com/codex/device';
@@ -24,6 +25,7 @@ function openRpc(binary, args, home, cwd) {
   const rpc = {
     onEvent: () => {},
     onStop: () => {},
+    onTool: () => false,
     stop() {
       if (stopped) return;
       stopped = true;
@@ -61,7 +63,8 @@ function openRpc(binary, args, home, cwd) {
     try {
       const message = JSON.parse(line);
       if (message.method && message.id !== undefined) {
-        send({ id: message.id, error: { code: -32601, message: 'Tools and approvals are disabled.' } });
+        const handled = message.method === 'item/tool/call' && rpc.onTool(message.params, result => send({ id: message.id, result }));
+        if (!handled) send({ id: message.id, error: { code: -32601, message: 'This request is not an allowed app tool.' } });
       } else if (message.method) rpc.onEvent(message.method, message.params);
       else if (pending.has(message.id)) {
         const request = pending.get(message.id);
@@ -75,14 +78,15 @@ function openRpc(binary, args, home, cwd) {
   return rpc;
 }
 
-export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], fetcher = fetch, local = false }) {
+export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], fetcher = fetch, local = false,
+  localConnectPath = '/models/connect' }) {
   const home = join(directory, 'account');
   const cwd = join(directory, 'workspace');
   const packageDir = join(directory, 'runtime-' + version);
   const device = randomBytes(32).toString('base64url');
   let runtime, setup, currentGrant, relay, result, attempt, timer, cached, turn, activeCommand;
   let connected = false, polling = false, shuttingDown = false, restoring, localBusy = false;
-  const signInRequired = () => new ApiError(401, local ? 'Connect ChatGPT at /models/connect.' : 'Connect ChatGPT in StackHub My Models.');
+  const signInRequired = () => new ApiError(401, local ? `Connect ChatGPT at ${localConnectPath}.` : 'Connect ChatGPT in StackHub My Models.');
 
   async function executable() {
     if (binary) return binary;
@@ -124,6 +128,7 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
           } else if (method === 'account/updated') cached = undefined;
           turn?.event(method, params);
         };
+        rpc.onTool = (params, reply) => turn?.tool?.(params, reply) ?? false;
         try { await rpc.ready(); }
         catch (failure) { rpc.stop(); throw failure; }
         return rpc;
@@ -283,12 +288,16 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
     return models;
   }
 
-  async function complete(body, model, res, signal) {
+  async function complete(body, model, res, signal, toolScope) {
     await restoreLocal();
     if (!connected) throw signInRequired();
+    if (toolScope && Array.isArray(body.messages) && body.messages.at(-1)?.role === 'tool') {
+      if (!turn?.resume) throw new ApiError(409, 'No active ChatGPT tool call matches this request.');
+      return turn.resume(body, model, toolScope, res, signal);
+    }
     if (turn || attempt || localBusy) throw new ApiError(429, 'Another ChatGPT operation is running.');
-    // Open WebUI can attach optional tools to an otherwise plain chat. Only
-    // the text transcript reaches Codex; tool definitions are never forwarded.
+    // Only a trusted private client can register tools. Optional WebUI tools
+    // still do not affect a plain chat.
     const optional = choice => choice == null || choice === 'auto' || choice === 'none';
     if (!optional(body.tool_choice) || !optional(body.function_call)) {
       throw new ApiError(400, 'This ChatGPT connection cannot run a required tool.');
@@ -310,6 +319,15 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
     if (turn || attempt || localBusy) throw new ApiError(429, 'Another ChatGPT operation is running.');
     const rpc = await getRuntime();
     if (turn || attempt || localBusy) throw new ApiError(429, 'Another ChatGPT operation is running.');
+    if (toolScope && body.tools !== undefined && body.tool_choice !== 'none' && !outputSchema) {
+      const tools = codexTools(body);
+      if (tools.length) {
+        const active = createToolTurn({ rpc, cwd, model, scope: toolScope, body, tools,
+          done: () => { if (turn === active) turn = undefined; } });
+        turn = active;
+        return active.start(res, signal);
+      }
+    }
     let threadId, turnId, content = '';
     let resolve, reject;
     const finished = new Promise((yes, no) => { resolve = yes; reject = no; });
@@ -351,10 +369,6 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
       turnId = started.turn.id;
       await finished;
       done = true;
-      if (stream) { chunk({}, 'stop'); res.end('data: [DONE]\n\n'); }
-      else res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
-        ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
-      }));
     } finally {
       signal.removeEventListener('abort', abort);
       if (!done && threadId && turnId) await rpc.request('turn/interrupt', { threadId, turnId }, 3000).catch(() => rpc.stop());
@@ -362,6 +376,13 @@ export function createCodexDevice({ issuer, directory, binary, binaryArgs = [], 
       if (threadId && runtime === rpc) await rpc.request('thread/unsubscribe', { threadId }, 3000).catch(() => rpc.stop());
       turn = undefined;
     }
+    // Release the thread before signaling completion to a client that may
+    // immediately submit the next chat request on the same connection.
+    if (res.destroyed || signal.aborted) return;
+    if (stream) { chunk({}, 'stop'); res.end('data: [DONE]\n\n'); }
+    else res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
+    }));
   }
 
   return { attach, detach, catalog, complete, localAction, localStatus, shutdown() { shuttingDown = true; detach(); } };
